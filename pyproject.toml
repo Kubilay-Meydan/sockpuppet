@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sockpuppet"
+version = "0.1.0"
+description = "Make privacy-preserving stand-in tables (puppets) that an AI can build pipelines against."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+# Permissive (BSD / Apache-2.0) dependencies only, compatible with MIT.
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.2",
+    "pyarrow>=14",
+    "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+excel = ["openpyxl>=3.1"]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[project.scripts]
+sockpuppet = "sockpuppet.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sockpuppet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

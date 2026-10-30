@@ -1,0 +1,17 @@
+.venv/
+.dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.DS_Store
+
+# Never commit real data, puppets, keys or reports by accident.
+*.csv
+*.tsv
+*.xlsx
+*.parquet
+*.gz
+.sockpuppet/
