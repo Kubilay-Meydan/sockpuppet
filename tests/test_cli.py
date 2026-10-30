@@ -116,3 +116,38 @@ def test_make_writes_private_report(tmp_path, patients, isolated_home, capsys):
     assert "Puppet report" in html and "<svg" in html
     assert oct(os.stat(run / "report.html").st_mode)[-3:] == "600"
     assert not (tmp_path / "report.html").exists()  # never next to the puppet
+
+
+def test_headerless_unknown_extension_with_question_marks(tmp_path):
+    """UCI-style file: no header row, '.data' extension, '?' for missing."""
+    rows = [f"{1000 + i},{i % 10},{'?' if i % 7 == 0 else i % 5},{i % 2}" for i in range(60)]
+    src = tmp_path / "sample.data"
+    src.write_text("\n".join(rows) + "\n")
+    df = read_table(src)
+    assert list(df.columns) == ["column_1", "column_2", "column_3", "column_4"]
+    assert len(df) == 60 and df["column_3"].isna().sum() == 9
+    assert main(["make", str(src), "-o", str(tmp_path / "out.csv"), "--no-report"]) == 0
+
+
+def test_missing_value_codes(tmp_path, patients):
+    src = tmp_path / "p.csv"
+    patients.assign(n_relapses=["0"] * 100 + list(patients["n_relapses"][100:])).to_csv(src, index=False)
+    cfg = tmp_path / "cfg.json"
+    main(["init", str(src), "-o", str(cfg)])
+    data = json.loads(cfg.read_text())
+    for c in data["columns"]:
+        if c["name"] == "n_relapses":
+            c["params"]["missing_values"] = [0]
+    cfg.write_text(json.dumps(data))
+    assert main(["make", str(src), "-c", str(cfg), "-o", str(tmp_path / "out.csv"), "--no-report"]) == 0
+    out = pd.read_csv(tmp_path / "out.csv")
+    # ~50% coded missing in the source; the puppet uses the same code, not blanks.
+    assert out["n_relapses"].notna().all()
+    assert 0.4 < (out["n_relapses"] == 0).mean() < 0.65
+
+
+def test_duplicate_and_blank_header_names(tmp_path):
+    src = tmp_path / "dup.csv"
+    src.write_text("id,value,value,\n" + "\n".join(f"S{i},{i},{i * 2},{i % 3}" for i in range(30)) + "\n")
+    df = read_table(src)
+    assert list(df.columns) == ["id", "value", "value.2", "column_4"]

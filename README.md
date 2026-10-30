@@ -63,7 +63,54 @@ factor per 10 fitting rows).
 - **rename_to**: output column name.
 - Global: `fidelity`, `seed`, `n_rows`, `rare_category_threshold` (levels with
   fewer rows are merged into `RARE_CATEGORY`, default 3), `shuffle_real_columns`,
-  `fit_rows` (rows sampled to fit the copula, default 100,000), `copula_rank`.
+  `fit_rows` (rows sampled to fit the copula, default 100,000), `copula_rank`,
+  `matrix` (omics engine settings, see below; null for ordinary tables).
+- Per-column `params`: `decimals`, `date_format`, `missing_values`,
+  `rare_threshold`, `bounds_quantiles`, `n_bins`, `granularity`, `namespace`.
+
+## Missing-value codes
+
+Many datasets write "missing" as a number: Pima's 0 for an unmeasured insulin,
+-9 or 999 in survey data. Sock Puppet detects two kinds automatically:
+
+- **0 as "not measured"**: a pile of zeros cut off from the measurements (the
+  smallest positive value is at least 3× the usual spacing between values).
+  True zero counts (0, 1, 2…) don't qualify;
+- **sentinels**: -1, -9, -99… in an otherwise non-negative column, or 99, 999…
+  far above every other value (at least 0.5% of values).
+
+Codes go in `params.missing_values` (`inspect` shows them; edit or empty the
+list to override). They are modeled as missing, so they don't distort the real
+measurements, and **written back as the same code** in the puppet, so a
+pipeline built on it learns to handle them.
+
+## Omics matrices
+
+Expression matrices (genes × samples, or samples × genes) are detected and
+handled by a separate engine, configured in the `matrix` section of the
+config. The record to protect is the *sample*, and there are few of them next
+to thousands of genes, so:
+
+- counts get a **negative binomial per gene** (mean per sample group,
+  dispersion shrunk towards the mean–dispersion trend, as in DESeq2/edgeR) and
+  log-normal library sizes; normalized values get a normal per gene;
+- puppet sample *k* stands in for real sample *k*: same group, pseudonymized
+  name (so it joins with a pseudonymized metadata table), values from the model;
+- gene IDs and annotations (length, chromosome) are kept, in order.
+
+Levels mean something specific here:
+
+| level | gene parameters | when |
+|-------|-----------------|------|
+| `shape` | fitted, then **shuffled across genes**: realistic distributions, mean–variance trend and group effects, but no gene's values follow the real samples | default under 30 samples |
+| `marginals` | gene-specific | 30+ samples, after checking the report |
+| `joint` | gene-specific + factor model (rank 2, or `matrix.rank`) | many samples |
+
+Groups (`matrix.groups`: sample → group for genes × samples files, or a
+categorical `matrix.group_column`) preserve condition differences. With few
+samples per group, gene-specific group means *are* those samples (Homer et
+al. 2008); `make` warns, and on GSE60450 (2 replicates per group) memorization
+reached 1.00 at `marginals` but stayed at chance at `shape` with the same groups.
 
 ## Pseudonyms
 
@@ -84,7 +131,8 @@ Set `params.namespace` on a column to give it its own, unlinkable pseudonyms.
 `make` prints a traffic-light summary and writes a full HTML report (plus
 JSON). Skip it with `--no-report`.
 
-**Privacy.** The config is re-run on half of a sample of real rows. The
+**Privacy.** (Omics matrices: the same test on *samples*, splitting within
+groups; see `omics_report.py`.) The config is re-run on half of a sample of real rows. The
 resulting puppet is compared with that half (train) and with the other half
 (holdout), which it never saw:
 
@@ -148,13 +196,11 @@ Never share these with the puppet.
 ## Privacy caveats
 
 - Pseudonymization alone is not anonymization.
-- **Wide matrices with few samples leak.** With far more columns than rows
-  (e.g. 120 samples × 5,000 genes), each sample makes up a visible share of
-  every column's fitted distribution. Summed over thousands of columns, that
-  makes training samples identifiable. The holdout test shows it (memorization
-  0.73 at `marginals`, about 0.88 at `joint` on the benchmark matrix), and
-  `make` warns. The planned omics engine (parametric per-gene models) is meant
-  to fix this. Until then, treat such puppets as shape-only.
+- **Few samples, many features.** Any gene-specific statistic from a handful
+  of samples identifies them. The omics engine defaults to `shape` under 30
+  samples; above that, check the report's memorization before using
+  `marginals` or `joint`. The report's matrix test averages up to 30 splits but
+  has little power under 20 samples.
 - Reproducibility needs the same seed, config and secret key.
 
 ## Tests

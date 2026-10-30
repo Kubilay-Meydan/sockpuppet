@@ -1,0 +1,8 @@
+inferred types: {'studyName': 'categorical', 'Sample Number': 'id', 'Species': 'categorical', 'Region': 'categorical', 'Island': 'categorical', 'Stage': 'categorical', 'Individual ID': 'id', 'Clutch Completion': 'categorical', 'Date Egg': 'date', 'Culmen Length (mm)': 'continuous', 'Culmen Depth (mm)': 'continuous', 'Flipper Length (mm)': 'integer', 'Body Mass (g)': 'integer', 'Sex': 'categorical', 'Delta 15 N (o/oo)': 'continuous', 'Delta 13 C (o/oo)': 'continuous', 'Comments': 'categorical'}
+rows: 1000 (asked 1000)
+Species levels: ['Adelie Penguin (Pygoscelis adeliae)', 'Chinstrap penguin (Pygoscelis antarctica)', 'Gentoo penguin (Pygoscelis papua)']
+Island pseudonyms: ['Cswpph', 'Iyrrb', 'Mddqmlsck'] (real: ['Biscoe', 'Dream', 'Torgersen'])
+Date Egg sample: ['2009-01-09', '2009-03-15', '2009-04-18'] (real format 2007-11-11)
+Individual ID sample: ['S21V8', 'O42O3', 'W14E8', 'H7C3', 'B22L8'] unique=563 (real repeats individuals: 190 unique / 344)
+Comments levels: {<NA>: 831, 'Nest never observed with full clutch.': 112, 'RARE_CATEGORY': 25, 'Not enough blood for isotopes.': 20}
+column names with spaces/parentheses kept: True

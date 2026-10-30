@@ -1,0 +1,90 @@
+{
+  "columns": [
+    {
+      "name": "column_1",
+      "type": "id",
+      "action": "pseudonymize",
+      "rename_to": "sample_code",
+      "params": {}
+    },
+    {
+      "name": "column_2",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_3",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_4",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_5",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_6",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_7",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_8",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_9",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_10",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "column_11",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": "class",
+      "params": {}
+    }
+  ],
+  "fidelity": "joint",
+  "seed": 0,
+  "n_rows": null,
+  "rare_category_threshold": 3,
+  "shuffle_real_columns": false,
+  "fit_rows": 100000,
+  "copula_rank": 50,
+  "matrix": null,
+  "version": 1
+}

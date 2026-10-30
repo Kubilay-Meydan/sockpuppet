@@ -21,7 +21,7 @@ import pyarrow.parquet as pq
 
 from .config import ColumnSpec
 
-NA_VALUES = ["", "NA", "N/A", "n/a", "NaN", "nan", "null", "NULL", "None", "#N/A"]
+NA_VALUES = ["", "NA", "N/A", "n/a", "NaN", "nan", "null", "NULL", "None", "#N/A", "?"]
 STRING = pd.StringDtype("pyarrow")
 XLSX_MAX_ROWS = 1_048_575
 
@@ -36,14 +36,50 @@ FORMATS = {
 }
 
 
-def detect_format(path: str | Path) -> str:
+def detect_format(path: str | Path, reading: bool = False) -> str:
+    """Format from the extension. When reading, an unknown extension (".data",
+    ".dat", none) is read as delimited text if the file looks like text."""
     suffixes = [s.lower() for s in Path(path).suffixes]
     if suffixes and suffixes[-1] == ".gz":
         suffixes = suffixes[:-1]
     fmt = FORMATS.get(suffixes[-1] if suffixes else "")
+    if fmt is None and reading and _looks_like_text(Path(path)):
+        return "txt"
     if fmt is None:
         raise ValueError(f"unsupported file type: {path} (supported: {', '.join(FORMATS)})")
     return fmt
+
+
+def _looks_like_text(path: Path) -> bool:
+    try:
+        with (gzip.open(path, "rb") if path.suffix.lower() == ".gz" else open(path, "rb")) as f:
+            head = f.read(64 * 1024)
+        head.decode("utf-8")
+        return b"\0" not in head
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _dedupe(names: list[str]) -> list[str]:
+    """Make column names unique ("x", "x" -> "x", "x.2"); blank names become column_<i>."""
+    out, seen = [], set()
+    for i, name in enumerate(names):
+        base = name or f"column_{i + 1}"
+        candidate, k = base, 1
+        while candidate in seen:
+            k += 1
+            candidate = f"{base}.{k}"
+        seen.add(candidate)
+        out.append(candidate)
+    return out
+
+
+def _is_number(field: str) -> bool:
+    try:
+        float(field)
+        return True
+    except ValueError:
+        return False
 
 
 def _open_text(path: Path):
@@ -91,13 +127,16 @@ def _to_frame(table: pa.Table) -> pd.DataFrame:
 def read_table(path: str | Path) -> pd.DataFrame:
     """Read a table with every cell as a stripped string (Arrow-backed), missing as NA."""
     path = Path(path)
-    fmt = detect_format(path)
+    fmt = detect_format(path, reading=True)
     if fmt in ("csv", "tsv", "txt"):
         sep = {"csv": ",", "tsv": "\t"}.get(fmt) or _sniff_sep(path)
-        names = _header(path, sep)
+        names = [n.strip() for n in _header(path, sep)]
+        # A first row of only numbers (and missing markers) is data, not a header (UCI-style files).
+        headerless = all(_is_number(n) or n in NA_VALUES for n in names) and any(_is_number(n) for n in names)
+        names = [f"column_{i + 1}" for i in range(len(names))] if headerless else _dedupe(names)
         table = pacsv.read_csv(
             path,
-            read_options=pacsv.ReadOptions(block_size=1 << 24),
+            read_options=pacsv.ReadOptions(block_size=1 << 24, column_names=names, skip_rows=0 if headerless else 1),
             parse_options=pacsv.ParseOptions(delimiter=sep),
             convert_options=pacsv.ConvertOptions(
                 column_types={n: pa.string() for n in names},
@@ -107,8 +146,17 @@ def read_table(path: str | Path) -> pd.DataFrame:
             ),
         )
     elif fmt == "xlsx":
-        df = pd.read_excel(path, dtype=str, keep_default_na=False)
-        table = pa.Table.from_pandas(df.astype(object), preserve_index=False)
+        df = pd.read_excel(path, na_values=NA_VALUES, keep_default_na=False)
+        cols = {}
+        for name in df.columns:  # dates stay timestamps (stringified below); everything else text
+            c = df[name]
+            if pd.api.types.is_datetime64_any_dtype(c):
+                cols[str(name)] = pa.array(c.to_numpy("datetime64[s]"), mask=c.isna().to_numpy())
+            else:
+                text = [None if pd.isna(v) else (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
+                        for v in c]
+                cols[str(name)] = pa.array(text, pa.string())
+        table = pa.table(cols)
     else:
         table = pq.read_table(path)
     return _to_frame(table)
@@ -158,6 +206,11 @@ def write_table(df: pd.DataFrame, path: str | Path, specs: dict[str, ColumnSpec]
     elif fmt == "xlsx":
         if len(df) > XLSX_MAX_ROWS:
             raise ValueError(f"XLSX holds at most {XLSX_MAX_ROWS} rows; write CSV or Parquet instead")
-        df.to_excel(path, index=False)
+        out = df.copy()
+        for name, col in out.items():  # date-only columns as dates, so Excel shows no 00:00:00
+            spec = specs.get(name)
+            if pd.api.types.is_datetime64_any_dtype(col) and "%H" not in ((spec.params.get("date_format") if spec else "") or ""):
+                out[name] = col.dt.date
+        out.to_excel(path, index=False)
     else:
         pq.write_table(pa.Table.from_pandas(df, preserve_index=False), path)

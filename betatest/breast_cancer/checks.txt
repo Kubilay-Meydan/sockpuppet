@@ -1,0 +1,5 @@
+types: [('column_1', 'id', 'pseudonymize'), ('column_2', 'integer', 'synthesize'), ('column_3', 'integer', 'synthesize'), ('column_4', 'integer', 'synthesize'), ('column_5', 'integer', 'synthesize'), ('column_6', 'integer', 'synthesize'), ('column_7', 'integer', 'synthesize'), ('column_8', 'integer', 'synthesize'), ('column_9', 'integer', 'synthesize'), ('column_10', 'integer', 'synthesize'), ('column_11', 'categorical', 'synthesize')]
+'?' read as missing in column_7: 16 cells (expected 16)
+duplicate real IDs: 100 rows; duplicated fakes: 100
+each fake maps to exactly one real ID: True
+class levels: {'2': 461, '4': 238}

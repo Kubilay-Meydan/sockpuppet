@@ -1,0 +1,4 @@
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/data/heart_failure_clinical_records.csv -c /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/generalized/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/generalized/heart_failure.generalized.csv --no-report
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/generalized/heart_failure.generalized.csv (299 rows, fidelity=joint, seed=3)
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/heart_failure.generalized.csv-20261030-164445 (do not share)
+(exit 0)

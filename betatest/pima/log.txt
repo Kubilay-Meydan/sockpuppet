@@ -1,0 +1,31 @@
+$ sockpuppet inspect /Users/kmeydan/Desktop/sockpuppet/betatest/pima/data/pima-indians-diabetes.csv
+/Users/kmeydan/Desktop/sockpuppet/betatest/pima/data/pima-indians-diabetes.csv: 768 rows x 9 columns
+layout: table
+
+column    type         action         missing  unique  missing codes
+column_1  count        synthesize        0.0%      17  
+column_2  integer      synthesize        0.0%     136  0 (0.7%)
+column_3  integer      synthesize        0.0%      47  0 (4.6%)
+column_4  integer      synthesize        0.0%      51  0 (29.6%)
+column_5  integer      synthesize        0.0%     186  0 (48.7%)
+column_6  continuous   synthesize        0.0%     248  0 (1.4%)
+column_7  continuous   synthesize        0.0%     517  
+column_8  integer      synthesize        0.0%      52  
+column_9  categorical  synthesize        0.0%       2  
+
+missing codes: values detected as standing for "missing". They are modeled separately and written back as-is in the puppet. Remove them from params.missing_values if they are real values.
+(exit 0)
+
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/pima/data/pima-indians-diabetes.csv -c /Users/kmeydan/Desktop/sockpuppet/betatest/pima/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/pima/pima.puppet.tsv
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/pima/pima.puppet.tsv (768 rows, fidelity=shape, seed=0)
+
+Privacy: ✓ LOW RISK
+  ✓ Memorization: 48% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits).
+  ✓ Exact copies: 0.0% of puppet rows equal a source row; unseen real rows equal one 0.0% of the time by chance.
+  ✓ Copies of unique records: 0.00% of puppet rows reproduce a one-of-a-kind source record (chance level 0.00%).
+  ✓ Attribute inference: Highest risk 2% (±4%) for “column_5”: knowing someone's other columns, the puppet improves a guess of this one by that much over population patterns.
+Fidelity: ! approximate (column similarity 0.78; associations not kept at “shape” (by design))
+
+full report: /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/pima.puppet.tsv-20261030-164457/report.html
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/pima.puppet.tsv-20261030-164457 (do not share)
+(exit 0)

@@ -1,0 +1,33 @@
+$ sockpuppet inspect /Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/data/GSE60450_Lactation-GenewiseCounts.txt.gz
+/Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/data/GSE60450_Lactation-GenewiseCounts.txt.gz: 27179 rows x 14 columns
+layout: matrix, features along rows (first column holds gene identifiers)
+
+column                             type         action         missing  unique  missing codes
+EntrezGeneID                       gene_id      keep              0.0%   27179  
+Length                             integer      keep              0.0%    6840  
+MCL1-DG_BC2CTUACXX_ACTTGA_L002_R1  count        synthesize        0.0%    3803  
+MCL1-DH_BC2CTUACXX_CAGATC_L002_R1  count        synthesize        0.0%    3717  
+MCL1-DI_BC2CTUACXX_ACAGTG_L002_R1  count        synthesize        0.0%    3851  
+MCL1-DJ_BC2CTUACXX_CGATGT_L002_R1  count        synthesize        0.0%    3672  
+MCL1-DK_BC2CTUACXX_TTAGGC_L002_R1  count        synthesize        0.0%    3535  
+MCL1-DL_BC2CTUACXX_ATCACG_L002_R1  count        synthesize        0.0%    3416  
+MCL1-LA_BC2CTUACXX_GATCAG_L001_R1  count        synthesize        0.0%    3641  
+MCL1-LB_BC2CTUACXX_TGACCA_L001_R1  count        synthesize        0.0%    3766  
+MCL1-LC_BC2CTUACXX_GCCAAT_L001_R1  count        synthesize        0.0%    3453  
+MCL1-LD_BC2CTUACXX_GGCTAC_L001_R1  count        synthesize        0.0%    3294  
+MCL1-LE_BC2CTUACXX_TAGCTT_L001_R1  count        synthesize        0.0%    2579  
+MCL1-LF_BC2CTUACXX_CTTGTA_L001_R1  count        synthesize        0.0%    2548  
+(exit 0)
+
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/data/GSE60450_Lactation-GenewiseCounts.txt.gz -c /Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/gse60450.puppet.tsv.gz
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/gse60450/gse60450.puppet.tsv.gz (27179 rows, fidelity=shape, seed=7)
+
+Privacy: ✓ LOW RISK
+  ✓ Memorization (samples): 28% of puppet samples are closer to the samples the model was fitted on than to held-out samples (50% = no memorization; 30 random splits of 12 samples, 2000 most variable genes). With under 20 samples this test has little power: treat it as indicative.
+  i Sample names pseudonymized: Puppet sample k keeps real sample k's group and a pseudonym of its name, so it joins with a pseudonymized metadata table. Its values are drawn from the model.
+  i Gene identities decoupled: Shape level: each gene carries another gene's fitted parameters, so distributions and group effects look real but no gene's values follow the real samples.
+Fidelity: ✓ faithful (distribution of gene means r=1.00, mean-variance trend r=1.00; genes decoupled by design)
+
+full report: /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/gse60450.puppet.tsv.gz-20261030-165117/report.html
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/gse60450.puppet.tsv.gz-20261030-165117 (do not share)
+(exit 0)

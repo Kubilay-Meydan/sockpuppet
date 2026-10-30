@@ -1,0 +1,142 @@
+{
+  "columns": [
+    {
+      "name": "studyName",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Sample Number",
+      "type": "id",
+      "action": "pseudonymize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Species",
+      "type": "categorical",
+      "action": "keep",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Region",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Island",
+      "type": "categorical",
+      "action": "pseudonymize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Stage",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Individual ID",
+      "type": "id",
+      "action": "pseudonymize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Clutch Completion",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Date Egg",
+      "type": "date",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "date_format": "%Y-%m-%d"
+      }
+    },
+    {
+      "name": "Culmen Length (mm)",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 1
+      }
+    },
+    {
+      "name": "Culmen Depth (mm)",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 1
+      }
+    },
+    {
+      "name": "Flipper Length (mm)",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Body Mass (g)",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Sex",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Delta 15 N (o/oo)",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 6
+      }
+    },
+    {
+      "name": "Delta 13 C (o/oo)",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 6
+      }
+    },
+    {
+      "name": "Comments",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    }
+  ],
+  "fidelity": "marginals",
+  "seed": 0,
+  "n_rows": null,
+  "rare_category_threshold": 3,
+  "shuffle_real_columns": true,
+  "fit_rows": 100000,
+  "copula_rank": 50,
+  "matrix": null,
+  "version": 1
+}

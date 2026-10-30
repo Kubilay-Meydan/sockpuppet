@@ -76,6 +76,8 @@ class PuppetConfig:
     # once there are too many columns for a full correlation matrix.
     fit_rows: int = 100_000
     copula_rank: int = 50
+    # Omics matrices (see omics.py): None for ordinary tables.
+    matrix: dict | None = None
     version: int = 1
 
     def column(self, name: str) -> ColumnSpec:

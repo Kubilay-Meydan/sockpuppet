@@ -54,7 +54,11 @@ NUMBER_RE = r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$"
 
 
 def _arrow(s: pd.Series) -> pa.Array:
-    arr = pa.array(s, type=pa.string(), from_pandas=True)
+    """A column as Arrow strings (typed columns, e.g. a puppet's, are cast to text)."""
+    if isinstance(s.dtype, pd.StringDtype) or s.dtype == object:
+        arr = pa.array(s, type=pa.string(), from_pandas=True)
+    else:
+        arr = pa.array(s, from_pandas=True).cast(pa.string())
     return arr.combine_chunks() if isinstance(arr, pa.ChunkedArray) else arr
 
 
@@ -91,25 +95,82 @@ def parse_numeric_block(frame: pd.DataFrame, names: list[str],
     return values, bad, decimals
 
 
+SENTINELS = (-1, -9, -99, -999, -9999, 99, 999, 9999, 99999)
+
+
+def detect_missing_codes(x: np.ndarray) -> list[str]:
+    """Values that stand for "missing" in a numeric column (x: one column, NaN = missing).
+
+    - 0 as "not measured": a pile of zeros cut off from the measurements, i.e. the
+      smallest positive value is far above the usual spacing between values (Pima:
+      insulin jumps from 0 to 14 while values are ~1 apart). True zero counts (0, 1, 2...)
+      don't qualify.
+    - Sentinels: -1, -9, -99... in an otherwise non-negative column, or 99, 999...
+      far above every other value.
+    A code must cover at least 0.5% of values. The puppet writes codes back, so a
+    false positive only means the value is modeled separately, at its real rate.
+    """
+    x = x[~np.isnan(x)]
+    if len(x) < 20:
+        return []
+    codes = []
+    zero_share = np.mean(x == 0)
+    positive = np.unique(x[x > 0])
+    if zero_share >= 0.005 and len(positive) >= 10 and not (x < 0).any():
+        typical_gap = np.median(np.diff(positive))
+        if typical_gap > 0 and positive[0] >= 3 * typical_gap:
+            codes.append("0")
+    for sentinel in SENTINELS:
+        hit = x == sentinel
+        if hit.mean() < 0.005 or hit.all():
+            continue
+        others = x[~hit]
+        if (sentinel < 0 and others.min() >= 0) or (sentinel > 0 and sentinel > 2 * np.quantile(others, 0.99)
+                                                      and sentinel > others.max()):
+            codes.append(str(sentinel))
+    return codes
+
+
 def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -> list[ColumnSpec]:
     """Classify fully numeric columns, with the statistics computed for all at once."""
+    # Missing-value codes first, so a column of glucose values with "0 = not measured"
+    # is typed by its measurements, not as a count.
+    candidates = np.flatnonzero(((values == 0).mean(axis=0) >= 0.005)
+                                | np.isin(values, SENTINELS).any(axis=0))
+    codes = {j: detect_missing_codes(values[:, j]) for j in candidates}
+    codes = {j: c for j, c in codes.items() if c}
+    if codes:
+        values = values.copy()
+        for j, c in codes.items():
+            values[np.isin(values[:, j], [float(v) for v in c]), j] = np.nan
     xs = np.sort(values, axis=0)  # NaN last
     n_obs = (~np.isnan(values)).sum(axis=0)
     diffs = np.diff(xs, axis=0)
     in_range = np.arange(len(diffs))[:, None] < (n_obs - 1)[None, :]
     nunique = 1 + ((diffs != 0) & in_range).sum(axis=0)
     consecutive = np.where(in_range, diffs == 1, True).all(axis=0)
-    integral = np.where(np.isnan(values), 0, np.mod(values, 1) == 0).all(axis=0) & (decimals == 0)
+    # Integer if at most 1% of values have a fractional part: one stray 60.667
+    # among whole-number ages, or "75.0"-style exports, shouldn't make a float column.
+    fractional = (~np.isnan(values) & (np.mod(values, 1) != 0)).sum(axis=0)
+    integral = fractional <= 0.01 * n_obs
     with np.errstate(all="ignore"):
         minimum = np.nanmin(np.where(np.isnan(values), np.inf, values), axis=0)
     has_zero = (values == 0).any(axis=0)
+    # Code-like numbers: mostly distinct and all at least 5 digits (sample codes such as
+    # 1000025 in a headerless file, where no name hint exists). Erring towards "id" means
+    # pseudonymizing a measurement, which is the safe mistake.
+    code_like = (nunique / np.maximum(n_obs, 1) >= 0.85) & (n_obs >= 20) & (minimum >= 10_000)
     specs = []
     for j, name in enumerate(names):
         n, uniq = n_obs[j], nunique[j] / max(n_obs[j], 1)
         id_hint = bool(name_tokens(name) & ID_HINTS)
+        gene_hint = bool(name_tokens(name) & GENE_HINTS)
         if not integral[j]:
             specs.append(_spec(name, "continuous", decimals=int(decimals[j])))
-        elif (id_hint and uniq >= 0.9) or (n >= 10 and uniq == 1 and consecutive[j]):
+        elif gene_hint and uniq >= 0.9:  # numeric gene identifiers (Entrez)
+            specs.append(_spec(name, "gene_id"))
+        elif ((id_hint and (uniq >= 0.9 or nunique[j] >= 50)) or (n >= 10 and uniq == 1 and consecutive[j])
+              or code_like[j]):
             specs.append(_spec(name, "id"))
         elif nunique[j] <= 5:
             specs.append(_spec(name, "categorical"))
@@ -117,6 +178,8 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
             specs.append(_spec(name, "count"))
         else:
             specs.append(_spec(name, "integer"))
+        if j in codes:
+            specs[-1].params["missing_values"] = codes[j]
     return specs
 
 
@@ -185,9 +248,14 @@ def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
 
     mean_words = vals.str.split().str.len().mean()
     mean_len = vals.str.len().mean()
-    if mean_words >= 4 or (mean_len >= 40 and uniq >= 0.5):
+    # Long strings that repeat ("Adelie Penguin (Pygoscelis adeliae)", canned
+    # comments) are categories; free text is long *and* mostly distinct.
+    repetitive = nunique <= 20 or uniq < 0.2
+    if not repetitive and (mean_words >= 4 or (mean_len >= 40 and uniq >= 0.5)):
         return _spec(name, "text")
-    if (n >= 10 and uniq >= 0.9) or (id_hint and uniq >= 0.5):
+    # Repeated-measures IDs (each patient at several visits) repeat, so uniqueness alone
+    # misses them; typed as categories they would put real IDs in the puppet.
+    if (n >= 10 and uniq >= 0.9) or (id_hint and (uniq >= 0.5 or nunique >= 50)):
         return _spec(name, "id")
     return _spec(name, "categorical")
 
@@ -201,16 +269,19 @@ def detect_layout(df: pd.DataFrame, specs: list[ColumnSpec]) -> dict:
     if len(specs) < 10:
         return {"kind": "table"}
     rest = specs[1:]
-    numeric_frac = np.mean([s.type in NUMERIC_TYPES for s in rest])
-    if numeric_frac < 0.9:
-        return {"kind": "table"}
-
-    header = pd.Series([s.name for s in rest], dtype=str)
+    # Gene-shaped headers decide first: lowly expressed genes (counts 0-4) look
+    # categorical, so a numeric-share rule alone would miss samples x genes files.
+    header = pd.Series([s.name for s in specs], dtype=str)
     header_is_genes = (
         header.str.match(ENSEMBL_RE).mean() >= 0.9
         or (len(header) >= 50 and header.str.match(GENE_SYMBOL_RE).mean() >= 0.95
             and len(df) < len(header))
     )
+    if header_is_genes:
+        return {"kind": "matrix", "features_axis": "columns", "reason": "column headers are gene identifiers"}
+    numeric_frac = np.mean([s.type in NUMERIC_TYPES for s in rest])
+    if numeric_frac < 0.9:
+        return {"kind": "table"}
     first = specs[0]
     first_vals = df[first.name].dropna().astype(STRING)
     first_is_genes = first.type == "gene_id" or (
@@ -220,8 +291,8 @@ def detect_layout(df: pd.DataFrame, specs: list[ColumnSpec]) -> dict:
     )
     if first_is_genes:
         return {"kind": "matrix", "features_axis": "rows", "reason": "first column holds gene identifiers"}
-    if header_is_genes:
-        return {"kind": "matrix", "features_axis": "columns", "reason": "column headers are gene identifiers"}
+    if len(rest) < 50:  # a handful of numeric columns is an ordinary table
+        return {"kind": "table"}
     axis = "rows" if len(df) > len(rest) else "columns"
     return {"kind": "matrix", "features_axis": axis, "reason": "numeric matrix; longer axis assumed to be features"}
 
@@ -234,7 +305,13 @@ def infer_table(df: pd.DataFrame, sample_rows: int = 20_000, seed: int = 0) -> t
     sample = df.sample(sample_rows, random_state=seed) if len(df) > sample_rows else df
     specs = infer_columns(sample)
     layout = detect_layout(df, specs)
-    if layout["kind"] == "matrix" and layout["features_axis"] == "rows" and specs[0].type == "id":
-        # Gene symbols in the first column of a genes x samples matrix look like IDs.
-        specs[0] = _spec(specs[0].name, "gene_id")
+    if layout["kind"] == "matrix" and layout["features_axis"] == "rows":
+        if specs[0].type == "id":
+            # Gene symbols in the first column of a genes x samples matrix look like IDs.
+            specs[0] = _spec(specs[0].name, "gene_id")
+        # Rows are genes, not people: their extremes are biology (highly expressed
+        # genes), not outlier individuals, so don't clip them.
+        for spec in specs:
+            if spec.type in NUMERIC_TYPES:
+                spec.params["bounds_quantiles"] = [0.0, 1.0]
     return specs, layout

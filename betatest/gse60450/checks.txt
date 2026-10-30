@@ -1,0 +1,12 @@
+engine: omics (negative_binomial), level shape (12 samples < 30), 6 groups from the GEO sample sheet
+shape (27179, 14); gene IDs and lengths kept in order: True
+sample names pseudonymized: ['SAK4-MF_BL7JLDDBTR_BOAASE_M007_B2', 'IID9-RI_UC4DKACMKL_AWBQOE_L009_Y2'] ...
+zero counts: real 0.34 puppet 0.35
+library sizes real 20,015,386..24,723,827 puppet 19,741,045..25,072,107
+
+level / groups comparison (memorization on samples, 0.5 = none):
+  shape, no groups                     memorization 0.46 (low risk); gene-by-gene r -0.00; distribution r 1.00; sample corr 0.78 (real 0.47)
+  shape, 6 groups                      memorization 0.28 (low risk); gene-by-gene r -0.00; distribution r 1.00; sample corr 0.47 (real 0.47)
+  marginals, no groups                 memorization 0.73 (review); gene-by-gene r 0.99; distribution r 1.00; sample corr 0.78 (real 0.47)
+  marginals, 2 groups (cell type)      memorization 0.88 (high risk); gene-by-gene r 1.00; distribution r 1.00; sample corr 0.50 (real 0.47)
+  marginals, 6 groups (2 replicates)   memorization 1.00 (high risk); gene-by-gene r 1.00; distribution r 1.00; sample corr 0.47 (real 0.47); warning: groups with fewer than 5 samples (basal.lactating: 2, basal....

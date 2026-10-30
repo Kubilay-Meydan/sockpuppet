@@ -1,0 +1,99 @@
+{
+  "columns": [
+    {
+      "name": "column_1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": "pregnancies",
+      "params": {}
+    },
+    {
+      "name": "column_2",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "glucose",
+      "params": {
+        "missing_values": [
+          "0"
+        ]
+      }
+    },
+    {
+      "name": "column_3",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "blood_pressure",
+      "params": {
+        "missing_values": [
+          "0"
+        ]
+      }
+    },
+    {
+      "name": "column_4",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "skin_thickness",
+      "params": {
+        "missing_values": [
+          "0"
+        ]
+      }
+    },
+    {
+      "name": "column_5",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "insulin",
+      "params": {
+        "missing_values": [
+          "0"
+        ]
+      }
+    },
+    {
+      "name": "column_6",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": "bmi",
+      "params": {
+        "decimals": 1,
+        "missing_values": [
+          "0"
+        ]
+      }
+    },
+    {
+      "name": "column_7",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": "diabetes_pedigree",
+      "params": {
+        "decimals": 3
+      }
+    },
+    {
+      "name": "column_8",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "age",
+      "params": {}
+    },
+    {
+      "name": "column_9",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": "outcome",
+      "params": {}
+    }
+  ],
+  "fidelity": "shape",
+  "seed": 0,
+  "n_rows": null,
+  "rare_category_threshold": 3,
+  "shuffle_real_columns": true,
+  "fit_rows": 100000,
+  "copula_rank": 50,
+  "matrix": null,
+  "version": 1
+}

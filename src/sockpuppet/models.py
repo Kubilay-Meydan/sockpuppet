@@ -61,7 +61,9 @@ def parse_values(s: pd.Series, spec: ColumnSpec, warnings: list[str] | None = No
         if bad and warnings is not None:
             warnings.append(f"{spec.name}: {bad} value(s) are not numbers and were treated as missing")
         out = pd.Series(x, index=s.index)
-        return out if spec.type == "continuous" else out.round().astype("Int64")
+        if spec.type == "continuous" or np.any(np.mod(x[~np.isnan(x)], 1) != 0):
+            return out  # integer columns with stray decimals stay exact
+        return out.astype("Int64")
     if spec.type == "date":
         out = to_datetime(s, spec.params.get("date_format"))
         bad = int(s.notna().sum() - out.notna().sum())
@@ -192,6 +194,15 @@ class NumericModel(ColumnModel):
         self.p_missing = missing.mean(axis=0)
         n_obs = (~missing).sum(axis=0)
         self.empty = n_obs == 0
+        # Counts and strongly right-skewed non-negative values are modeled on a log1p
+        # scale, so the kernel noise is proportional to the value: zeros stay zeros and
+        # a count of 2 million isn't smoothed with the same width as a count of 3.
+        mean, sd = np.nanmean(x, axis=0), np.nanstd(x, axis=0)
+        skew = np.nanmean((x - mean) ** 3, axis=0) / np.where(sd > 0, sd, 1) ** 3
+        nonneg = np.nanmin(np.where(missing, np.inf, x), axis=0) >= 0
+        kinds = np.array([s.type for s in specs])
+        self.log = ~self.empty & nonneg & ((kinds == "count") | ((kinds != "date") & (skew > 2)))
+        x[:, self.log] = np.log1p(x[:, self.log])
         # One sort serves every quantile below.
         xs = np.sort(np.where(self.empty, 0.0, x), axis=0)
         n_obs = np.where(self.empty, len(x), n_obs)
@@ -206,9 +217,34 @@ class NumericModel(ColumnModel):
         iqr = q75 - q25
         scale = np.where(iqr > 0, np.minimum(sd, iqr / 1.34), sd)
         self.h = np.where(n_obs >= 2, 0.9 * np.nan_to_num(scale) * np.maximum(n_obs, 1) ** -0.2, 0.0)
+        # Discrete scales (1-10 scores, 0-5 counts): every possible value is a real value
+        # anyway, and noise would only smear the spikes (59% at 1 became 26% in testing).
+        in_range = np.arange(len(xs) - 1)[:, None] < (n_obs - 1)[None, :]
+        distinct = 1 + ((np.diff(xs, axis=0) != 0) & in_range).sum(axis=0)
+        self.h[np.isin(kinds, ["integer", "count"]) & (distinct <= 20)] = 0.0
 
     def scores(self, frame, rng):
-        return _rank_uniforms(parse_block(frame, self.specs), rng)
+        """Tied values (ordinal scales piled at 1, counts piled at 0) score at the
+        latent normal's conditional mean of their tie group, like category levels;
+        breaking ties at random instead adds noise and shrinks correlations."""
+        x = parse_block(frame, self.specs)
+        u = np.full(x.shape, np.nan)
+        self._attenuation = np.ones(x.shape[1])
+        for j in range(x.shape[1]):
+            observed = ~np.isnan(x[:, j])
+            if not observed.any():
+                continue
+            _, inverse, counts = np.unique(x[observed, j], return_inverse=True, return_counts=True)
+            if len(counts) == observed.sum():  # no ties: plain normal scores of the ranks
+                u[observed, j] = (inverse + 0.5) / len(counts)
+                continue
+            edges = np.concatenate([[0.0], np.cumsum(counts) / observed.sum()])
+            u[observed, j] = ndtr(interval_means(edges)[inverse])
+            self._attenuation[j] = interval_sd(edges)
+        return u
+
+    def attenuation(self) -> np.ndarray:
+        return getattr(self, "_attenuation", np.ones(len(self.columns)))
 
     def generate(self, u, rng, fidelity, missing):
         if fidelity == "shape":
@@ -230,6 +266,7 @@ class NumericModel(ColumnModel):
                 x.flat[bad] = base.flat[bad] + rng.standard_normal(len(bad)) * self.h[col]
                 bad = bad[(x.flat[bad] < self.lo[col]) | (x.flat[bad] > self.hi[col])]
             np.clip(x, self.lo, self.hi, out=x)
+        x[:, self.log] = np.expm1(x[:, self.log])
         x[missing] = np.nan
         x[:, self.empty] = np.nan
         return x
@@ -343,14 +380,28 @@ class IdModel(ColumnModel):
             values = values.sample(MAX_ID_EXAMPLES, random_state=rng.integers(1 << 31))
         self.examples = values.astype(object).to_numpy()
         self.p_missing = np.array([s.isna().mean()])
+        self.repeats = s.value_counts().to_numpy()  # rows per ID (repeated measures)
 
     def generate(self, u, rng, fidelity, missing):
-        out = fresh_ids(self.examples, len(u), rng).astype(object)
+        out = repeat_like(lambda k: fresh_ids(self.examples, k, rng), self.repeats, len(u), rng)
         out[missing[:, 0]] = None
         return out[:, None]
 
     def finalize(self, raw):
         return {self.columns[0]: pd.Series(raw[:, 0])}
+
+
+def repeat_like(make_ids, repeats: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
+    """n values from new IDs, each used as many times as a randomly picked real ID was
+    (so patients seen at several visits stay that way). `make_ids(k)` returns k distinct IDs."""
+    if len(repeats) == 0 or repeats.max() <= 1:
+        return np.asarray(make_ids(n), dtype=object)
+    counts = rng.choice(repeats, size=int(n / repeats.mean() * 1.2) + 10)
+    while counts.sum() < n:
+        counts = np.concatenate([counts, rng.choice(repeats, size=len(counts))])
+    counts = counts[: np.searchsorted(np.cumsum(counts), n) + 1]
+    ids = np.repeat(np.asarray(make_ids(len(counts)), dtype=object), counts)[:n]
+    return ids[rng.permutation(n)]
 
 
 class EmptyModel(ColumnModel):

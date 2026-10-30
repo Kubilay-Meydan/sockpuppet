@@ -1,0 +1,32 @@
+$ sockpuppet inspect /Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/data/breast-cancer-wisconsin.data
+/Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/data/breast-cancer-wisconsin.data: 699 rows x 11 columns
+layout: table
+
+column     type         action         missing  unique  missing codes
+column_1   id           pseudonymize      0.0%     645  
+column_2   integer      synthesize        0.0%      10  
+column_3   integer      synthesize        0.0%      10  
+column_4   integer      synthesize        0.0%      10  
+column_5   integer      synthesize        0.0%      10  
+column_6   integer      synthesize        0.0%      10  
+column_7   integer      synthesize        2.3%      10  
+column_8   integer      synthesize        0.0%      10  
+column_9   integer      synthesize        0.0%      10  
+column_10  integer      synthesize        0.0%       9  
+column_11  categorical  synthesize        0.0%       2  
+(exit 0)
+
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/data/breast-cancer-wisconsin.data -c /Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/breast_cancer.puppet.csv
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/breast_cancer/breast_cancer.puppet.csv (699 rows, fidelity=joint, seed=0)
+
+Privacy: ✓ LOW RISK
+  ✓ Memorization: 53% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits).
+  ✓ Exact copies: 24.8% of puppet rows equal a source row; unseen real rows equal one 22.5% of the time by chance.
+  ✓ Copies of unique records: 2.87% of puppet rows reproduce a one-of-a-kind source record (chance level 5.77%).
+  ✓ Attribute inference: Highest risk 15% (±28%) for “column_11”: knowing someone's other columns, the puppet improves a guess of this one by that much over population patterns.
+  i Pseudonymized columns: column_1: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key.
+Fidelity: ✓ faithful (column similarity 0.98; associations off by 0.06 on average)
+
+full report: /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/breast_cancer.puppet.csv-20261030-164502/report.html
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/breast_cancer.puppet.csv-20261030-164502 (do not share)
+(exit 0)

@@ -1,0 +1,41 @@
+$ sockpuppet inspect /Users/kmeydan/Desktop/sockpuppet/betatest/penguins/data/penguins_raw.csv
+/Users/kmeydan/Desktop/sockpuppet/betatest/penguins/data/penguins_raw.csv: 344 rows x 17 columns
+layout: table
+
+column               type         action         missing  unique  missing codes
+studyName            categorical  synthesize        0.0%       3  
+Sample Number        id           pseudonymize      0.0%     152  
+Species              categorical  synthesize        0.0%       3  
+Region               categorical  synthesize        0.0%       1  
+Island               categorical  synthesize        0.0%       3  
+Stage                categorical  synthesize        0.0%       1  
+Individual ID        id           pseudonymize      0.0%     190  
+Clutch Completion    categorical  synthesize        0.0%       2  
+Date Egg             date         synthesize        0.0%      50  
+Culmen Length (mm)   continuous   synthesize        0.6%     164  
+Culmen Depth (mm)    continuous   synthesize        0.6%      80  
+Flipper Length (mm)  integer      synthesize        0.6%      55  
+Body Mass (g)        integer      synthesize        0.6%      94  
+Sex                  categorical  synthesize        3.2%       2  
+Delta 15 N (o/oo)    continuous   synthesize        4.1%     330  
+Delta 13 C (o/oo)    continuous   synthesize        3.8%     331  
+Comments             categorical  synthesize       84.3%      10  
+(exit 0)
+
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/penguins/data/penguins_raw.csv -c /Users/kmeydan/Desktop/sockpuppet/betatest/penguins/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/penguins/penguins.puppet.xlsx --rows 1000
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/penguins/penguins.puppet.xlsx (1000 rows, fidelity=marginals, seed=0)
+
+Privacy: ! REVIEW
+  ✓ Memorization: 52% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits).
+  ✓ Exact copies: 0.0% of puppet rows equal a source row; unseen real rows equal one 0.0% of the time by chance.
+  ✓ Copies of unique records: 0.00% of puppet rows reproduce a one-of-a-kind source record (chance level 0.00%).
+  ✓ Attribute inference: Highest risk 12% (±19%) for “Clutch Completion”: knowing someone's other columns, the puppet improves a guess of this one by that much over population patterns.
+  ! Real values kept: Kept verbatim (shuffled per column): Species.
+  i Pseudonymized columns: Sample Number, Island, Individual ID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key.
+Fidelity: ✓ faithful (column similarity 0.95; associations not kept at “marginals” (by design))
+
+full report: /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/penguins.puppet.xlsx-20261030-164451/report.html
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/penguins.puppet.xlsx-20261030-164451 (do not share)
+warning: Comments: merged 7 rare level(s) (fewer than 3 rows each) into RARE_CATEGORY
+warning: Species: kept verbatim, the puppet contains real values
+(exit 0)

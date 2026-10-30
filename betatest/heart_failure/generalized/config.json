@@ -1,0 +1,110 @@
+{
+  "columns": [
+    {
+      "name": "age",
+      "type": "integer",
+      "action": "generalize",
+      "rename_to": null,
+      "params": {
+        "n_bins": 5
+      }
+    },
+    {
+      "name": "anaemia",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "creatinine_phosphokinase",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "diabetes",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "ejection_fraction",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "high_blood_pressure",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "platelets",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 2
+      }
+    },
+    {
+      "name": "serum_creatinine",
+      "type": "continuous",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "decimals": 2
+      }
+    },
+    {
+      "name": "serum_sodium",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "sex",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "smoking",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "time",
+      "type": "integer",
+      "action": "synthesize",
+      "rename_to": "followup_days",
+      "params": {}
+    },
+    {
+      "name": "DEATH_EVENT",
+      "type": "categorical",
+      "action": "synthesize",
+      "rename_to": "outcome",
+      "params": {}
+    }
+  ],
+  "fidelity": "joint",
+  "seed": 3,
+  "n_rows": null,
+  "rare_category_threshold": 3,
+  "shuffle_real_columns": true,
+  "fit_rows": 100000,
+  "copula_rank": 50,
+  "matrix": null,
+  "version": 1
+}

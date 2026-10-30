@@ -14,7 +14,7 @@ from scipy.special import ndtr
 from .config import ColumnSpec, PuppetConfig
 from .copula import GaussianCopula
 from .infer import infer_table
-from .models import build_models, interval_means, interval_sd, parse_values
+from .models import build_models, interval_means, interval_sd, parse_values, repeat_like
 from .pseudonym import Pseudonymizer, fresh_ids
 
 # Upper bounds on cells held at once: by the copula (fit sample and sample
@@ -35,8 +35,19 @@ class PuppetResult:
 
 
 def default_config(df: pd.DataFrame, fidelity: str = "marginals", seed: int = 0) -> tuple[PuppetConfig, dict]:
+    from .omics import plan_matrix
+
     specs, layout = infer_table(df, seed=seed)
-    return PuppetConfig(columns=specs, fidelity=fidelity, seed=seed), layout
+    matrix = plan_matrix(df, specs, layout)
+    if matrix:
+        for spec in specs:  # gene IDs/annotations are kept; sample IDs pseudonymized
+            if spec.name in matrix["annotation_columns"] and layout["features_axis"] == "rows":
+                spec.action = "keep"
+        n_samples = len(specs) - len(matrix["annotation_columns"]) if layout["features_axis"] == "rows" else len(df)
+        if n_samples < 30 and fidelity == "marginals":
+            # With few samples, gene-specific parameters identify them (see omics.py).
+            fidelity = "shape"
+    return PuppetConfig(columns=specs, fidelity=fidelity, seed=seed, matrix=matrix), layout
 
 
 def column_rng(seed: int, name: str) -> np.random.Generator:
@@ -162,8 +173,33 @@ def _synthesize(df: pd.DataFrame, specs: list[ColumnSpec], config: PuppetConfig,
     return out
 
 
+def apply_missing_codes(df: pd.DataFrame, config: PuppetConfig, puppet: bool = False) -> pd.DataFrame:
+    """Turn per-column missing-value codes (params.missing_values, e.g. ["0"] or
+    ["-9", "999"]) into real missing values. `puppet=True` uses output column names."""
+    coded = [s for s in config.columns if s.params.get("missing_values") and s.action != "drop"
+             and (s.output_name if puppet else s.name) in df.columns]
+    if not coded:
+        return df
+    df = df.copy()
+    for spec in coded:
+        name = spec.output_name if puppet else spec.name
+        codes = [str(v) for v in spec.params["missing_values"]]
+        numeric_codes = [float(c) for c in codes if _is_float(c)]
+        col = df[name]
+        hit = col.astype(object).map(lambda v: not pd.isna(v) and str(v) in codes).astype(bool)
+        if numeric_codes:  # "0", "0.0" and 0 all match the code 0
+            hit |= pd.to_numeric(col.astype(object), errors="coerce").isin(numeric_codes)
+        df[name] = col.mask(hit)
+    return df
+
+
 def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> PuppetResult:
     config.validate(df.columns)
+    df = apply_missing_codes(df, config)
+    if config.matrix and config.matrix.get("engine") == "omics":
+        from .omics import make_matrix_puppet
+
+        return make_matrix_puppet(df, config, secret_key)
     n = config.n_rows or len(df)
     warnings: list[str] = []
     info: dict = {"rows": n, "fidelity": config.fidelity}
@@ -203,7 +239,9 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
             if spec.type == "id":  # extra rows get fresh IDs that clash with no pseudonym
                 taken = fake.dropna().to_numpy(dtype=object)
                 examples = s.dropna().head(10_000).to_numpy(dtype=object)
-                refill = lambda k: _fresh_ids_avoiding(examples, k, rng, taken)  # noqa: E731
+                repeats = s.value_counts().to_numpy()
+                refill = lambda k: repeat_like(  # noqa: E731
+                    lambda j: _fresh_ids_avoiding(examples, j, rng, taken), repeats, k, rng)
             else:
                 refill = lambda k: fake.iloc[rng.integers(0, len(fake), k)].to_numpy()  # noqa: E731
             col = _fit_length(fake, n, rng, config.shuffle_real_columns, refill)
@@ -220,4 +258,35 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
         if spec.output_name != spec.name:
             mapping["columns"][spec.output_name] = spec.name
 
-    return PuppetResult(pd.DataFrame(columns), output_specs, mapping, warnings, info)
+    puppet = pd.DataFrame(columns)
+    restore_missing_codes(puppet, config)
+    return PuppetResult(puppet, output_specs, mapping, warnings, info)
+
+
+def _is_float(text: str) -> bool:
+    try:
+        float(text)
+        return True
+    except ValueError:
+        return False
+
+
+def restore_missing_codes(puppet: pd.DataFrame, config: PuppetConfig) -> None:
+    """Write a column's first missing-value code where the puppet is missing, so the
+    puppet uses the same convention (e.g. 0 for "not measured") as the real data."""
+    for spec in config.columns:
+        codes = spec.params.get("missing_values")
+        if not codes or spec.action == "drop" or spec.output_name not in puppet:
+            continue
+        col = puppet[spec.output_name]
+        code = codes[0]
+        if pd.api.types.is_numeric_dtype(col):
+            try:
+                code = float(code)
+            except ValueError:
+                col = col.astype(object)
+            if isinstance(code, float) and pd.api.types.is_integer_dtype(col) and code.is_integer():
+                code = int(code)
+        elif isinstance(col.dtype, pd.CategoricalDtype):
+            col = col.astype(object)
+        puppet[spec.output_name] = col.where(col.notna(), str(code) if col.dtype == object else code)

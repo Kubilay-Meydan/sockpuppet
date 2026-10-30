@@ -1,0 +1,201 @@
+{
+  "columns": [
+    {
+      "name": "EntrezGeneID",
+      "type": "gene_id",
+      "action": "keep",
+      "rename_to": null,
+      "params": {}
+    },
+    {
+      "name": "Length",
+      "type": "integer",
+      "action": "keep",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DG_BC2CTUACXX_ACTTGA_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DH_BC2CTUACXX_CAGATC_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DI_BC2CTUACXX_ACAGTG_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DJ_BC2CTUACXX_CGATGT_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DK_BC2CTUACXX_TTAGGC_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-DL_BC2CTUACXX_ATCACG_L002_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LA_BC2CTUACXX_GATCAG_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LB_BC2CTUACXX_TGACCA_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LC_BC2CTUACXX_GCCAAT_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LD_BC2CTUACXX_GGCTAC_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LE_BC2CTUACXX_TAGCTT_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    },
+    {
+      "name": "MCL1-LF_BC2CTUACXX_CTTGTA_L001_R1",
+      "type": "count",
+      "action": "synthesize",
+      "rename_to": null,
+      "params": {
+        "bounds_quantiles": [
+          0.0,
+          1.0
+        ]
+      }
+    }
+  ],
+  "fidelity": "shape",
+  "seed": 7,
+  "n_rows": null,
+  "rare_category_threshold": 3,
+  "shuffle_real_columns": true,
+  "fit_rows": 100000,
+  "copula_rank": 50,
+  "matrix": {
+    "engine": "omics",
+    "features_axis": "rows",
+    "annotation_columns": [
+      "EntrezGeneID",
+      "Length"
+    ],
+    "model": "negative_binomial",
+    "rank": 0,
+    "group_column": null,
+    "groups": {
+      "MCL1-DG_BC2CTUACXX_ACTTGA_L002_R1": "basal.virgin",
+      "MCL1-DH_BC2CTUACXX_CAGATC_L002_R1": "basal.virgin",
+      "MCL1-DI_BC2CTUACXX_ACAGTG_L002_R1": "basal.pregnant",
+      "MCL1-DJ_BC2CTUACXX_CGATGT_L002_R1": "basal.pregnant",
+      "MCL1-DK_BC2CTUACXX_TTAGGC_L002_R1": "basal.lactating",
+      "MCL1-DL_BC2CTUACXX_ATCACG_L002_R1": "basal.lactating",
+      "MCL1-LA_BC2CTUACXX_GATCAG_L001_R1": "luminal.virgin",
+      "MCL1-LB_BC2CTUACXX_TGACCA_L001_R1": "luminal.virgin",
+      "MCL1-LC_BC2CTUACXX_GCCAAT_L001_R1": "luminal.pregnant",
+      "MCL1-LD_BC2CTUACXX_GGCTAC_L001_R1": "luminal.pregnant",
+      "MCL1-LE_BC2CTUACXX_TAGCTT_L001_R1": "luminal.lactating",
+      "MCL1-LF_BC2CTUACXX_CTTGTA_L001_R1": "luminal.lactating"
+    },
+    "samples_out": null
+  },
+  "version": 1
+}

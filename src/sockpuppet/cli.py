@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+
+import pandas as pd
 from datetime import datetime
 from pathlib import Path
 
@@ -30,11 +32,17 @@ def _cmd_inspect(args) -> int:
         print("layout: table")
     print()
     width = max([len(s.name) for s in config.columns] + [6])
-    print(f"{'column':<{width}}  {'type':<12} {'action':<13} {'missing':>8} {'unique':>7}")
+    print(f"{'column':<{width}}  {'type':<12} {'action':<13} {'missing':>8} {'unique':>7}  missing codes")
     for spec in config.columns:
         s = df[spec.name]
+        codes = spec.params.get("missing_values")
+        coded = pd.to_numeric(s, errors="coerce").isin([float(c) for c in codes]).mean() if codes else 0.0
+        note = f"{', '.join(codes)} ({coded:.1%})" if codes else ""
         print(f"{spec.name:<{width}}  {spec.type:<12} {spec.action:<13} "
-              f"{s.isna().mean():>8.1%} {s.nunique():>7}")
+              f"{s.isna().mean():>8.1%} {s.nunique():>7}  {note}")
+    if any(spec.params.get("missing_values") for spec in config.columns):
+        print("\nmissing codes: values detected as standing for \"missing\". They are modeled separately and "
+              "written back as-is in the puppet. Remove them from params.missing_values if they are real values.")
     return 0
 
 

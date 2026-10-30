@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from .config import PuppetConfig
-from .engine import generalize, make_puppet
+from .engine import apply_missing_codes, generalize, make_puppet
 from .infer import STRING
 from .models import NUMERIC_KINDS, RARE_CATEGORY, parse_block, parse_floats
 
@@ -185,8 +185,22 @@ def _excess_status(diff: float, se: float, warn: float, crit: float) -> str:
     return "good"
 
 
+def _splits_for(m: int) -> int:
+    """Repeat the holdout test on small samples: one split is noisy there (measured sd
+    0.04 on 768 rows, about 1.5x what the binomial formula alone predicts)."""
+    return 5 if m <= 2000 else 3 if m <= 10_000 else 1
+
+
+def _se(values: list[float], binomial_se: float) -> float:
+    """Standard error of a mean over splits: the larger of the averaged binomial error
+    and the observed spread between splits."""
+    r = len(values)
+    spread = float(np.std(values, ddof=1)) if r > 1 else 0.0
+    return max(binomial_se, spread) / math.sqrt(r)
+
+
 def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: bytes, specs,
-                       rng: np.random.Generator, eval_rows: int = EVAL_ROWS) -> dict:
+                       rng: np.random.Generator, eval_rows: int = EVAL_ROWS, splits: int | None = None) -> dict:
     if not specs:
         return {"skipped": "no columns are synthesized, kept or generalized"}
     probe = real.iloc[: min(len(real), 2000)]
@@ -194,11 +208,51 @@ def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: byt
     m = min(len(real), eval_rows, max(200, EVAL_CELLS // max(width, 1)))
     if m < 20:
         return {"skipped": f"too few rows ({len(real)}) for a holdout test"}
+    runs = [_one_split(real, config, secret_key, specs, rng, m) for _ in range(splits or _splits_for(m))]
+    n_p, n_h = runs[0]["n_puppet"], runs[0]["n_holdout"]
+    mean = lambda key: float(np.mean([r[key] for r in runs]))  # noqa: E731
+    out = {"rows_used": int(m), "train_rows": n_p, "holdout_rows": n_h, "splits": len(runs)}
+
+    closer = mean("closer")
+    out["memorization"] = {
+        "closer_to_train_share": closer,
+        "per_split": [r["closer"] for r in runs],
+        "status": _excess_status(closer - 0.5, _se([r["closer"] for r in runs], math.sqrt(0.25 / n_p)), 0.05, 0.10),
+    }
+    for key, (puppet_key, base_key, warn, crit) in {
+        "exact_copies": ("copy_rate", "base_rate", 0.01, 0.05),
+        "unique_copies": ("unique_rate", "unique_base_rate", 0.005, 0.02),
+    }.items():
+        pr, br = mean(puppet_key), mean(base_key)
+        binom = math.sqrt(max(pr * (1 - pr), 1e-12) / n_p + max(br * (1 - br), 1e-12) / n_h)
+        se = _se([r[puppet_key] - r[base_key] for r in runs], binom)
+        out[key] = {"puppet_rate": pr, "baseline_rate": br, "status": _excess_status(pr - br, se, warn, crit)}
+
+    columns = []
+    for j, first in enumerate(runs[0]["inference"]):
+        s_tr = float(np.mean([r["inference"][j]["success_train"] for r in runs]))
+        s_ho = float(np.mean([r["inference"][j]["success_holdout"] for r in runs]))
+        n_t, n_c = first["targets_train"] * len(runs), first["targets_holdout"] * len(runs)
+        denom = max(1 - s_ho, 1e-9)
+        risk = max(0.0, (s_tr - s_ho) / denom)
+        se = math.sqrt(s_tr * (1 - s_tr) / n_t + s_ho * (1 - s_ho) / n_c) / denom
+        status = "critical" if risk - 2 * se > 0.2 else "warning" if risk - 2 * se > 0.05 else "good"
+        columns.append({"column": first["column"], "success_train": s_tr, "success_holdout": s_ho,
+                        "risk": risk, "ci": 2 * se, "status": status})
+    if columns:
+        worst = max(columns, key=lambda r: (STATUS_ORDER[r["status"]], r["risk"]))
+        out["inference"] = {"columns": columns, "max_risk": worst["risk"], "status": worst["status"]}
+    else:
+        out["inference"] = {"skipped": "needs at least two comparable columns", "columns": []}
+    return out
+
+
+def _one_split(real, config, secret_key, specs, rng, m) -> dict:
     rows = rng.choice(len(real), m, replace=False)
     train = real.iloc[np.sort(rows[: m // 2])].reset_index(drop=True)
     hold = real.iloc[np.sort(rows[m // 2:])].reset_index(drop=True)
     eval_config = replace(config, n_rows=len(train))
-    puppet = make_puppet(train, eval_config, secret_key).puppet
+    puppet = apply_missing_codes(make_puppet(train, eval_config, secret_key).puppet, config, puppet=True)
 
     v_train = _views(train, specs, "real")
     v_hold = _views(hold, specs, "real", reference=train)
@@ -214,37 +268,24 @@ def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: byt
 
     d_tr, _ = nearest(x_pup, x_train)
     d_ho, _ = nearest(x_pup, x_hold)
-    closer = (d_tr < d_ho - TIE).mean() + 0.5 * (np.abs(d_tr - d_ho) <= TIE).mean()
-    n_p = len(x_pup)
-    out = {"rows_used": int(m), "train_rows": len(train), "holdout_rows": len(hold)}
-    out["memorization"] = {
-        "closer_to_train_share": float(closer),
-        "status": _excess_status(closer - 0.5, math.sqrt(0.25 / n_p), 0.05, 0.10),
+    d_hold_train, _ = nearest(x_hold, x_train)
+    counts = pd.Series(_row_hashes(v_train)).value_counts()
+    unique = counts[counts == 1].index.to_numpy()
+    return {
+        "n_puppet": len(x_pup), "n_holdout": len(x_hold),
+        "closer": float((d_tr < d_ho - TIE).mean() + 0.5 * (np.abs(d_tr - d_ho) <= TIE).mean()),
+        "copy_rate": float((d_tr <= TIE).mean()), "base_rate": float((d_hold_train <= TIE).mean()),
+        "unique_rate": float(np.isin(_row_hashes(v_pup), unique).mean()),
+        "unique_base_rate": float(np.isin(_row_hashes(v_hold), unique).mean()),
+        "inference": _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng),
     }
 
-    d_hold_train, _ = nearest(x_hold, x_train)
-    copy_rate, base_rate = float((d_tr <= TIE).mean()), float((d_hold_train <= TIE).mean())
-    se = math.sqrt(max(copy_rate * (1 - copy_rate), 1e-12) / n_p + max(base_rate * (1 - base_rate), 1e-12) / len(x_hold))
-    out["exact_copies"] = {"puppet_rate": copy_rate, "baseline_rate": base_rate,
-                           "status": _excess_status(copy_rate - base_rate, se, 0.01, 0.05)}
 
-    h_train = _row_hashes(v_train)
-    counts = pd.Series(h_train).value_counts()
-    unique = set(counts[counts == 1].index)
-    p_u = float(np.isin(_row_hashes(v_pup), list(unique)).mean())
-    b_u = float(np.isin(_row_hashes(v_hold), list(unique)).mean())
-    se = math.sqrt(max(p_u * (1 - p_u), 1e-12) / n_p + max(b_u * (1 - b_u), 1e-12) / len(x_hold))
-    out["unique_copies"] = {"puppet_rate": p_u, "baseline_rate": b_u,
-                            "status": _excess_status(p_u - b_u, se, 0.005, 0.02)}
-
-    out["inference"] = _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng)
-    return out
-
-
-def _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng) -> dict:
+def _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng) -> list[dict]:
+    """Raw success rates of the nearest-record attribute attack, per secret column."""
     names = list(slices)
     if len(names) < 2:
-        return {"skipped": "needs at least two comparable columns", "columns": []}
+        return []
     # Categorical secrets first (diagnoses, flags), then numeric ones.
     secrets = sorted(names, key=lambda n: v_train[n][0] != "cat")[:MAX_SECRETS]
     t_tr = rng.choice(len(x_train), min(TARGETS, len(x_train)), replace=False)
@@ -264,16 +305,10 @@ def _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng)
             close = np.abs(enc.cdf(name, guess) - enc.cdf(name, truth)) <= 0.05
             return np.where(both_missing, 1.0, np.where(np.isnan(guess) | np.isnan(truth), 0.0, close))
 
-        s_tr = success(x_train, v_train, t_tr).mean()
-        s_ho = success(x_hold, v_hold, t_ho).mean()
-        denom = max(1 - s_ho, 1e-9)
-        risk = max(0.0, (s_tr - s_ho) / denom)
-        se = math.sqrt(s_tr * (1 - s_tr) / len(t_tr) + s_ho * (1 - s_ho) / len(t_ho)) / denom
-        status = "critical" if risk - 2 * se > 0.2 else "warning" if risk - 2 * se > 0.05 else "good"
-        results.append({"column": name, "success_train": float(s_tr), "success_holdout": float(s_ho),
-                        "risk": float(risk), "ci": float(2 * se), "status": status})
-    worst = max(results, key=lambda r: (STATUS_ORDER[r["status"]], r["risk"]))
-    return {"columns": results, "max_risk": worst["risk"], "status": worst["status"]}
+        results.append({"column": name, "success_train": float(success(x_train, v_train, t_tr).mean()),
+                        "success_holdout": float(success(x_hold, v_hold, t_ho).mean()),
+                        "targets_train": len(t_tr), "targets_holdout": len(t_ho)})
+    return results
 
 
 def configuration_checks(real: pd.DataFrame, config: PuppetConfig) -> list[dict]:
@@ -478,7 +513,13 @@ def _chart_data(specs, vr, vp) -> list[dict]:
 
 def build_report(real: pd.DataFrame, puppet: pd.DataFrame, config: PuppetConfig, secret_key: bytes,
                  eval_rows: int = EVAL_ROWS) -> dict:
+    if config.matrix and config.matrix.get("engine") == "omics":
+        from .omics_report import build_matrix_report
+
+        return build_matrix_report(apply_missing_codes(real, config), puppet, config, secret_key)
     rng = np.random.default_rng([config.seed, 7])
+    real = apply_missing_codes(real, config)
+    puppet = apply_missing_codes(puppet, config, puppet=True)
     specs = _comparable_specs(config)
     evaluation = holdout_evaluation(real, config, secret_key, specs, rng, eval_rows)
     checks = configuration_checks(real, config)
@@ -489,7 +530,9 @@ def build_report(real: pd.DataFrame, puppet: pd.DataFrame, config: PuppetConfig,
         mem = evaluation["memorization"]
         privacy.append({"name": "Memorization", "status": mem["status"],
                         "detail": f"{mem['closer_to_train_share']:.0%} of puppet rows are closer to the rows "
-                                  "they were made from than to unseen rows (50% = no memorization)."})
+                                  "they were made from than to unseen rows (50% = no memorization"
+                                  + (f"; average of {evaluation['splits']} random splits" if evaluation["splits"] > 1 else "")
+                                  + ")."})
         ex = evaluation["exact_copies"]
         privacy.append({"name": "Exact copies", "status": ex["status"],
                         "detail": f"{ex['puppet_rate']:.1%} of puppet rows equal a source row; unseen real rows "
@@ -523,6 +566,10 @@ FIDELITY_LABEL = {"good": "faithful", "warning": "approximate", "critical": "rou
 
 
 def summary_text(report: dict) -> str:
+    if report.get("kind") == "matrix":
+        from .omics_report import matrix_summary_text
+
+        return matrix_summary_text(report)
     p, f = report["privacy"], report["fidelity"]
     lines = [f"Privacy: {SYMBOL[p['status']]} {p['label'].upper()}"]
     lines += [f"  {SYMBOL[c['status']]} {c['name']}: {c['detail']}" for c in p["checks"]]
@@ -719,6 +766,10 @@ def _scatter(pca: dict | None) -> str:
 
 
 def render_html(report: dict, title: str) -> str:
+    if report.get("kind") == "matrix":
+        from .omics_report import render_matrix_html
+
+        return render_matrix_html(report, title)
     p, f = report["privacy"], report["fidelity"]
     fid_status = f.get("column_status", "info")
     assoc = f.get("associations", {})

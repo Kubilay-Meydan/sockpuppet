@@ -1,0 +1,6 @@
+missing codes detected automatically: {'glucose': ['0'], 'blood_pressure': ['0'], 'skin_thickness': ['0'], 'insulin': ['0'], 'bmi': ['0']} (expected 0 for glucose, blood_pressure, skin_thickness, insulin, bmi; not pregnancies)
+rows read: 768 (file has 768 data rows, no header)
+columns: ['pregnancies', 'glucose', 'blood_pressure', 'skin_thickness', 'insulin', 'bmi', 'diabetes_pedigree', 'age', 'outcome']
+insulin '0' (not measured) share: puppet 0.49, source 0.49; blank cells in puppet: 0
+insulin when measured: real median 125, puppet median 94 (shape level: uniform within the 1-99% range)
+glucose min/max puppet 0..196

@@ -1,0 +1,103 @@
+{
+ "dial": [
+  {
+   "level": "shape",
+   "privacy": "low risk",
+   "memorization": 0.46442953020134226,
+   "inference": 0.03633088364233454,
+   "similarity": 0.7841523025469516,
+   "assoc": 0.07801566585876629,
+   "rel": {
+    "time": -0.06401659006724228,
+    "serum_creatinine": 0.022812941583078936,
+    "ejection_fraction": -0.08914450014105897,
+    "age": -0.017346886041937317
+   }
+  },
+  {
+   "level": "marginals",
+   "privacy": "low risk",
+   "memorization": 0.49127516778523483,
+   "inference": 0.030459473412493596,
+   "similarity": 0.9477746333933624,
+   "assoc": 0.0810330405450154,
+   "rel": {
+    "time": 0.03530798699150628,
+    "serum_creatinine": 0.010274982739837488,
+    "ejection_fraction": -0.05770617206518557,
+    "age": -0.0026103320627471754
+   }
+  },
+  {
+   "level": "joint",
+   "privacy": "low risk",
+   "memorization": 0.5476510067114093,
+   "inference": 0.10868238851898063,
+   "similarity": 0.948289169024955,
+   "assoc": 0.03734634664395372,
+   "rel": {
+    "time": -0.5297589583474034,
+    "serum_creatinine": 0.36477316707402807,
+    "ejection_fraction": -0.2766389490329535,
+    "age": 0.24872146062515993
+   }
+  }
+ ],
+ "dial_real_rel": {
+  "time": -0.5431786961003566,
+  "serum_creatinine": 0.37063004144352746,
+  "ejection_fraction": -0.2868685329791511,
+  "age": 0.2181245653314277
+ },
+ "beta": {
+  "heart_failure": {
+   "privacy": "review",
+   "memorization": 0.5704697986577181,
+   "fidelity": "good",
+   "similarity": 0.9542063287882686
+  },
+  "penguins": {
+   "privacy": "review",
+   "memorization": 0.5186046511627908,
+   "fidelity": "good",
+   "similarity": 0.94710714272818
+  },
+  "pima": {
+   "privacy": "low risk",
+   "memorization": 0.475,
+   "fidelity": "warning",
+   "similarity": 0.7780991547010673
+  },
+  "breast_cancer": {
+   "privacy": "low risk",
+   "memorization": 0.5255014326647565,
+   "fidelity": "good",
+   "similarity": 0.9820202662850853
+  },
+  "gse60450": {
+   "privacy": "low risk",
+   "memorization": 0.2777777777777778,
+   "fidelity": "good",
+   "similarity": 0.9999986604230586
+  }
+ },
+ "gse_checks": "engine: omics (negative_binomial), level shape (12 samples < 30), 6 groups from the GEO sample sheet\nshape (27179, 14); gene IDs and lengths kept in order: True\nsample names pseudonymized: ['SAK4-MF_BL7JLDDBTR_BOAASE_M007_B2', 'IID9-RI_UC4DKACMKL_AWBQOE_L009_Y2'] ...\nzero counts: real 0.34 puppet 0.35\nlibrary sizes real 20,015,386..24,723,827 puppet 19,741,045..25,072,107\n\nlevel / groups comparison (memorization on samples, 0.5 = none):\n  shape, no groups                     memorization 0.46 (low risk); gene-by-gene r -0.00; distribution r 1.00; sample corr 0.78 (real 0.47)\n  shape, 6 groups                      memorization 0.28 (low risk); gene-by-gene r -0.00; distribution r 1.00; sample corr 0.47 (real 0.47)\n  marginals, no groups                 memorization 0.73 (review); gene-by-gene r 0.99; distribution r 1.00; sample corr 0.78 (real 0.47)\n  marginals, 2 groups (cell type)      memorization 0.88 (high risk); gene-by-gene r 1.00; distribution r 1.00; sample corr 0.50 (real 0.47)\n  marginals, 6 groups (2 replicates)   memorization 1.00 (high risk); gene-by-gene r 1.00; distribution r 1.00; sample corr 0.47 (real 0.47); warning: groups with fewer than 5 samples (basal.lactating: 2, basal....\n",
+ "bench": [
+  {
+   "file": "tall200k.csv",
+   "no_report": 5.5,
+   "with_report": 12.6
+  },
+  {
+   "file": "tall2m.csv",
+   "no_report": 34.3,
+   "with_report": 46.5
+  },
+  {
+   "file": "wide20k.csv",
+   "no_report": 28.3,
+   "with_report": 44.0
+  }
+ ],
+ "load": 6.7783203125
+}

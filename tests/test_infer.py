@@ -63,3 +63,43 @@ def test_gene_by_sample_matrix_layout():
     specs, layout = infer_table(df)
     assert layout["kind"] == "matrix" and layout["features_axis"] == "rows"
     assert specs[0].type == "gene_id"
+
+
+def test_stray_decimal_keeps_integer_type():
+    # Heart failure dataset: 298 whole-number ages and one 60.667.
+    vals = [str(40 + i % 55) for i in range(298)] + ["60.667"]
+    assert infer_column(col(vals, "age")).type == "integer"
+    assert infer_column(col([f"{40 + i % 55}.0" for i in range(100)], "age")).type == "integer"
+    many = [str(40 + i % 55) for i in range(90)] + [f"{i}.5" for i in range(10)]
+    assert infer_column(col(many, "score")).type == "continuous"
+
+
+def test_long_repeated_strings_are_categories():
+    species = ["Adelie Penguin (Pygoscelis adeliae)", "Gentoo penguin (Pygoscelis papua)",
+               "Chinstrap penguin (Pygoscelis antarctica)"] * 100
+    assert infer_column(col(species, "Species")).type == "categorical"
+    notes = [f"patient reported mild symptoms after visit {i}" for i in range(100)]
+    assert infer_column(col(notes, "notes")).type == "text"
+
+
+def test_repeated_patient_ids_are_ids_not_categories():
+    ids = [f"P{i:04d}" for i in range(100) for _ in range(3)]
+    assert infer_column(col(ids, "patient_id")).type == "id"
+    nums = [str(500000 + i) for i in range(100) for _ in range(3)]
+    assert infer_column(col(nums, "subject")).type == "id"
+
+
+def test_detects_zero_and_sentinel_missing_codes():
+    from sockpuppet.infer import detect_missing_codes
+    rng = np.random.default_rng(0)
+    insulin = np.where(rng.random(500) < 0.45, 0, rng.integers(14, 800, 500)).astype(float)
+    assert detect_missing_codes(insulin) == ["0"]
+    counts = rng.poisson(2, 500).astype(float)  # real zeros: 0, 1, 2, ...
+    assert detect_missing_codes(counts) == []
+    age = np.where(rng.random(500) < 0.03, -9, rng.integers(20, 90, 500)).astype(float)
+    assert detect_missing_codes(age) == ["-9"]
+    score = np.where(rng.random(500) < 0.02, 999, rng.integers(0, 100, 500)).astype(float)
+    assert detect_missing_codes(score) == ["999"]
+    glucose = col([str(v) for v in np.where(rng.random(500) < 0.01, 0, rng.integers(44, 200, 500))], "column_2")
+    spec = infer_column(glucose)
+    assert spec.type == "integer" and spec.params["missing_values"] == ["0"]

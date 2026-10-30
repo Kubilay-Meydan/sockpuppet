@@ -1,0 +1,33 @@
+$ sockpuppet inspect /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/data/heart_failure_clinical_records.csv
+/Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/data/heart_failure_clinical_records.csv: 299 rows x 13 columns
+layout: table
+
+column                    type         action         missing  unique  missing codes
+age                       integer      synthesize        0.0%      47  
+anaemia                   categorical  synthesize        0.0%       2  
+creatinine_phosphokinase  integer      synthesize        0.0%     208  
+diabetes                  categorical  synthesize        0.0%       2  
+ejection_fraction         integer      synthesize        0.0%      17  
+high_blood_pressure       categorical  synthesize        0.0%       2  
+platelets                 continuous   synthesize        0.0%     176  
+serum_creatinine          continuous   synthesize        0.0%      40  
+serum_sodium              integer      synthesize        0.0%      27  
+sex                       categorical  synthesize        0.0%       2  
+smoking                   categorical  synthesize        0.0%       2  
+time                      integer      synthesize        0.0%     148  
+DEATH_EVENT               categorical  synthesize        0.0%       2  
+(exit 0)
+
+$ sockpuppet make /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/data/heart_failure_clinical_records.csv -c /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/config.json -o /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/heart_failure.puppet.parquet
+wrote puppet /Users/kmeydan/Desktop/sockpuppet/betatest/heart_failure/heart_failure.puppet.parquet (299 rows, fidelity=joint, seed=3)
+
+Privacy: ! REVIEW
+  ! Memorization: 57% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits).
+  ✓ Exact copies: 0.0% of puppet rows equal a source row; unseen real rows equal one 0.0% of the time by chance.
+  ✓ Copies of unique records: 0.00% of puppet rows reproduce a one-of-a-kind source record (chance level 0.00%).
+  ✓ Attribute inference: Highest risk 11% (±14%) for “DEATH_EVENT”: knowing someone's other columns, the puppet improves a guess of this one by that much over population patterns.
+Fidelity: ✓ faithful (column similarity 0.95; associations off by 0.04 on average)
+
+full report: /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/heart_failure.puppet.parquet-20261030-164443/report.html
+config, mapping and report saved privately in /Users/kmeydan/Desktop/sockpuppet/betatest/.home/runs/heart_failure.puppet.parquet-20261030-164443 (do not share)
+(exit 0)

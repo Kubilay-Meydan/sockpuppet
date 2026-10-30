@@ -1,0 +1,4 @@
+age dtype in parquet puppet: Int64 (want integer, source has one stray 60.667)
+columns renamed: True
+time~death Spearman real -0.54 puppet -0.53
+generalized age bins: ['< 50', '>= 70', '[50, 58)', '[58, 63)', '[63, 70)']
