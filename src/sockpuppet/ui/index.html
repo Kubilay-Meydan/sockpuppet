@@ -1,0 +1,879 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sock Puppet</title>
+<style>
+/* Minimal: off-white paper, ink text, dark grey buttons. Socki is the only color. */
+:root {
+  --bg: #f5f3ee;
+  --surface: #fbfaf7;
+  --ink: #1e1d1b;
+  --ink-2: #5b5953;
+  --muted: #8e8b83;
+  --line: #e1ded6;
+  --line-2: #cfcbc1;
+  --btn: #34332f;
+  --btn-hover: #1e1d1b;
+  --btn-ink: #f5f3ee;
+  --good: #2f8a3b;
+  --warn: #b7800f;
+  --crit: #c13f3a;
+  --keep: #fbf1dc;
+  --drop: #efede8;
+  --pseudo: #eef0f4;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --socki-h: clamp(140px, 25vh, 290px);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); overflow: hidden; }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.btn { border: 1px solid var(--btn); background: var(--btn); color: var(--btn-ink); border-radius: 8px;
+  padding: 8px 16px; font-weight: 600; transition: background .15s; }
+.btn:hover { background: var(--btn-hover); }
+.btn:disabled { opacity: .45; cursor: progress; }
+.btn.ghost { background: transparent; color: var(--ink); border-color: var(--line-2); font-weight: 500; }
+.btn.ghost:hover { background: var(--surface); border-color: var(--ink-2); }
+.btn.small { padding: 5px 10px; font-size: 13px; }
+a.btn { text-decoration: none; display: inline-block; }
+
+/* Stage: everything above Socki */
+#stage { position: fixed; inset: 0 0 calc(var(--socki-h) + 8px) 0; display: flex; flex-direction: column;
+  padding: 20px max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right)); }
+
+/* Home */
+#home { flex: 1; display: flex; justify-content: center; align-items: flex-start; padding-top: 9vh; }
+.drop { width: min(620px, 100%); border: 1.5px dashed var(--line-2); border-radius: 18px; padding: 44px 28px;
+  text-align: center; background: var(--surface); transition: border-color .15s, background .15s, transform .15s; }
+.drop.over { border-color: var(--ink); background: #fffef9; transform: scale(1.01); }
+.drop h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 6px; text-wrap: balance; }
+.drop p { margin: 0 0 22px; color: var(--ink-2); }
+.drop .or { display: flex; gap: 12px; justify-content: center; align-items: center; color: var(--muted); }
+.brand { position: fixed; top: 16px; left: 20px; font-weight: 600; letter-spacing: -.01em; color: var(--ink-2); font-size: 13px; }
+
+/* Workspace */
+#work, #builder { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 10px; max-width: 1400px; width: 100%; margin: 0 auto; }
+.bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.file { font-weight: 600; }
+.meta { color: var(--ink-2); }
+.spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 9px; padding: 2px; background: var(--surface); }
+.seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 7px; color: var(--ink-2); }
+.seg button.on { background: var(--btn); color: var(--btn-ink); }
+.field { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
+.field input, .field select, select.mini, input.mini { border: 1px solid var(--line-2); background: var(--surface);
+  border-radius: 7px; padding: 5px 8px; }
+.field input { width: 86px; }
+.hint { color: var(--muted); font-size: 12.5px; }
+
+.bulk { background: var(--ink); color: var(--btn-ink); border-radius: 10px; padding: 6px 8px 6px 14px; }
+.bulk select { background: #2c2b28; color: var(--btn-ink); border: 1px solid #4a4843; border-radius: 7px; padding: 4px 8px; }
+.bulk .btn.ghost { color: var(--btn-ink); border-color: #4a4843; }
+
+.result { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 10px 14px;
+  display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.verdict { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.good { background: var(--good); } .dot.warning { background: var(--warn); } .dot.critical { background: var(--crit); }
+.result details { flex-basis: 100%; }
+.result summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+.checks { list-style: none; margin: 8px 0 2px; padding: 0; display: grid; gap: 6px; }
+.checks li { display: flex; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.checks b { color: var(--ink); font-weight: 600; }
+
+/* Grid */
+.gridwrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.grid th, .grid td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; vertical-align: top; }
+.grid td { font-family: var(--mono); padding: 5px 10px; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.grid td.na { color: var(--muted); }
+.grid tbody tr:hover td { background: #f3f1ea; }
+.grid th { position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 8px 8px 7px; min-width: 168px; font-weight: 400; }
+.grid th.rowno, .grid td.rowno { min-width: 0; width: 1px; color: var(--muted); position: sticky; left: 0; z-index: 3; background: var(--surface); font-family: var(--sans); text-align: right; }
+.grid th.rowno { z-index: 4; }
+.hname { display: flex; align-items: center; gap: 6px; font-weight: 600; font-family: var(--sans); }
+.hname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.hname input { margin: 0; accent-color: var(--ink); }
+.hrename { width: 100%; margin: 5px 0; border: 1px solid transparent; background: transparent; border-radius: 6px;
+  padding: 2px 5px; color: var(--ink-2); font-size: 12px; }
+.hrename:hover, .hrename:focus { border-color: var(--line-2); background: #fff; }
+.hrow { display: flex; gap: 4px; }
+.hrow select { flex: 1; min-width: 0; border: 1px solid var(--line-2); background: #fff; border-radius: 6px; padding: 3px 4px; font-size: 12px; }
+.hstat { margin-top: 5px; color: var(--muted); font-size: 11.5px; font-family: var(--sans); }
+.chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; border: 1px solid var(--line-2); border-radius: 999px;
+  padding: 0 4px 0 8px; font-size: 11.5px; color: var(--ink-2); background: #fff; }
+.chip button { border: 0; background: transparent; color: var(--muted); padding: 0 3px; font-size: 13px; line-height: 1.2; }
+.grid th.sel { box-shadow: inset 0 -3px 0 var(--ink); }
+.grid .a-keep { background: var(--keep); }
+.grid .a-drop { background: var(--drop); }
+.grid .a-drop .hname span, .grid td.a-drop { text-decoration: line-through; color: var(--muted); }
+.grid .a-pseudonymize { background: var(--pseudo); }
+.grid th.a-keep, .grid th.a-drop, .grid th.a-pseudonymize { background-clip: padding-box; }
+
+/* Builder */
+.card { width: min(900px, 100%); margin: 0 auto; border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 18px 20px; overflow: auto; }
+.card h2 { margin: 0 0 4px; font-size: 18px; }
+.cols { display: grid; gap: 6px; margin: 14px 0; }
+.colrow { display: grid; grid-template-columns: 1.1fr .9fr 1.6fr 80px 28px; gap: 6px; align-items: center; }
+.colrow input, .colrow select { border: 1px solid var(--line-2); background: #fff; border-radius: 7px; padding: 6px 8px; min-width: 0; }
+.colrow .x { border: 0; background: transparent; color: var(--muted); font-size: 18px; }
+.colhead { color: var(--muted); font-size: 12px; }
+
+/* Socki: #socki moves sideways, #flip mirrors him, #sock hops. */
+#socki { position: fixed; left: 50%; bottom: 0; height: var(--socki-h); z-index: 20;
+  transform: translateX(calc(-50% + var(--x, 0px))); transition: transform .4s linear; }
+#flip { height: 100%; transform: scaleX(var(--dir, 1)); transition: transform .16s ease-out; }
+#sock { height: 100%; position: relative; cursor: pointer; transform-origin: 50% 100%; user-select: none; }
+#sock .pose { height: 100%; display: block; -webkit-user-drag: none; }
+#sock .talk, #sock .error { position: absolute; left: 0; top: 0; }
+#sock[data-pose="rest"] .talk, #sock[data-pose="rest"] .error,
+#sock[data-pose="talk"] .rest, #sock[data-pose="talk"] .error,
+#sock[data-pose="error"] .rest, #sock[data-pose="error"] .talk { visibility: hidden; }
+/* One hop of the walk: crouch, spring up, land with a squash. */
+#sock.hop { animation: hop .4s cubic-bezier(.3, .7, .4, 1); }
+@keyframes hop {
+  0% { transform: translateY(0) scale(1.06, .92); }
+  30% { transform: translateY(-26px) scale(.95, 1.06); }
+  70% { transform: translateY(-8px) scale(.98, 1.02); }
+  88% { transform: translateY(0) scale(1.07, .91); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+/* Talking: little hops on the spot. */
+#socki.talking #sock { animation: chatter .52s ease-in-out infinite; }
+@keyframes chatter {
+  0%, 100% { transform: translateY(0) scale(1.03, .96); }
+  40% { transform: translateY(-12px) scale(.97, 1.04); }
+}
+/* Waiting for a click: every few seconds a small "ahem" hop, and the bubble's border pulses. */
+#socki.waiting #sock { animation: ahem 2.8s ease-in-out infinite; }
+@keyframes ahem {
+  0%, 70%, 100% { transform: translateY(0) scale(1, 1); }
+  76% { transform: translateY(0) scale(1.05, .93); }
+  84% { transform: translateY(-10px) scale(.97, 1.04); }
+  92% { transform: translateY(0) scale(1.04, .95); }
+}
+#socki.waiting #bubble { animation: pulse 2.8s ease-in-out infinite; }
+@keyframes pulse { 0%, 60%, 100% { border-color: var(--line-2); } 80% { border-color: var(--ink-2); } }
+#socki.oops #sock { animation: shake .5s ease-in-out 2; }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-7px) rotate(-4deg); } 75% { transform: translateX(7px) rotate(4deg); } }
+
+#bubble { position: absolute; left: calc(100% + 4px); bottom: 54%; width: min(380px, 38vw); background: var(--surface);
+  border: 1px solid var(--line-2); border-radius: 14px; padding: 11px 14px; font-size: 14px; color: var(--ink);
+  box-shadow: 0 6px 22px rgba(30, 29, 27, .07); transition: opacity .3s; cursor: default; }
+#bubble::before { content: ""; position: absolute; left: -7px; bottom: 16px; width: 12px; height: 12px; background: var(--surface);
+  border-left: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); transform: rotate(45deg); }
+#socki.bubble-left #bubble { left: auto; right: calc(100% + 4px); }
+#socki.bubble-left #bubble::before { left: auto; right: -7px; transform: rotate(-135deg); }
+#bubble.empty { opacity: 0; pointer-events: none; }
+#socki.waiting #bubble, #socki.typing #bubble { cursor: pointer; }
+#say::after { content: "\258D"; color: var(--muted); animation: blink 1s steps(1) infinite; margin-left: 1px; }
+#socki:not(.typing) #say::after { content: ""; }
+#more { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; padding-top: 6px;
+  border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+#more b { font-weight: 600; color: var(--ink); }
+#more .arrow { display: inline-block; animation: nudge 1.1s ease-in-out infinite; }
+@keyframes nudge { 0%, 100% { transform: translateX(0); opacity: .55; } 50% { transform: translateX(3px); opacity: 1; } }
+@keyframes blink { 50% { opacity: 0; } }
+@media (max-width: 720px) {
+  #bubble, #socki.bubble-left #bubble { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(100% + 6px); width: min(92vw, 380px); }
+  #bubble::before, #socki.bubble-left #bubble::before { left: calc(50% - 6px); right: auto; bottom: -7px; transform: rotate(-45deg); }
+  .colrow { grid-template-columns: 1fr 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #socki, #flip { transition: none; }
+  #socki #sock, #socki #bubble, #more .arrow { animation: none !important; }
+}
+.veil { position: fixed; inset: 0; background: rgba(245, 243, 238, .82); display: grid; place-items: center; z-index: 30;
+  font-size: 20px; font-weight: 600; border: 3px dashed var(--ink); }
+.busy { opacity: .6; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="brand">Sock Puppet</div>
+
+<main id="stage">
+  <section id="home">
+    <div class="drop" id="drop">
+      <h1>Drag and drop data to anonymise</h1>
+      <p>CSV, TSV, Excel or Parquet. It stays on this computer.</p>
+      <div class="or">
+        <button class="btn ghost" id="browse">Choose a file</button>
+        <span>or</span>
+        <button class="btn" id="create">Create table</button>
+      </div>
+      <input type="file" id="file" hidden accept=".csv,.tsv,.tab,.txt,.data,.gz,.xlsx,.parquet,.pq">
+    </div>
+  </section>
+
+  <section id="work" hidden>
+    <div class="bar">
+      <span class="file" id="fname"></span><span class="meta" id="fmeta"></span>
+      <span class="spacer"></span>
+      <input class="mini" id="find" placeholder="Find column" aria-label="Find column" list="colnames" style="width:170px">
+      <datalist id="colnames"></datalist>
+      <div class="seg" id="view" hidden><button data-v="real" class="on">Real</button><button data-v="puppet">Puppet</button></div>
+      <button class="btn ghost small" id="newfile">New file</button>
+    </div>
+    <div class="bar">
+      <span class="field">Fidelity</span>
+      <div class="seg" id="level">
+        <button data-l="shape">Shape</button><button data-l="marginals">Marginals</button><button data-l="joint">Joint</button>
+      </div>
+      <span class="hint" id="levelhint"></span>
+      <span class="spacer"></span>
+      <label class="field">Rows <input type="number" id="rows" min="1" placeholder="same"></label>
+      <label class="field">Seed <input type="number" id="seed" value="0"></label>
+      <label class="field">Save as <select id="format"><option>csv</option><option>tsv</option><option>xlsx</option><option>parquet</option></select></label>
+      <button class="btn" id="generate">Make puppet</button>
+    </div>
+    <div class="bar bulk" id="bulk" hidden>
+      <span id="bulkcount"></span>
+      <select id="bulkaction" aria-label="Action for selected columns"></select>
+      <button class="btn ghost small" id="bulkapply">Apply</button>
+      <span class="spacer"></span>
+      <button class="btn ghost small" id="bulkclear">Clear selection</button>
+    </div>
+    <div class="result" id="result" hidden>
+      <span class="verdict"><span class="dot" id="vdot"></span><span id="vlabel"></span></span>
+      <span class="meta" id="vfid"></span>
+      <span class="spacer"></span>
+      <a class="btn ghost small" id="report" target="_blank" rel="noopener">Full report</a>
+      <a class="btn small" id="download">Download puppet</a>
+      <details><summary>Privacy checks</summary><ul class="checks" id="checks"></ul></details>
+    </div>
+    <div class="gridwrap"><table class="grid" id="grid"></table></div>
+    <div class="hint" id="gridnote"></div>
+  </section>
+
+  <section id="builder" hidden>
+    <div class="card">
+      <div class="bar"><h2>Create table</h2><span class="spacer"></span><button class="btn ghost small" id="preset">Example: patients</button><button class="btn ghost small" id="bback">Back</button></div>
+      <p class="hint">Describe the columns; Sock Puppet makes up the rows. No real data involved.</p>
+      <div class="bar">
+        <label class="field">Name <input id="bname" value="table" style="width:140px"></label>
+        <label class="field">Rows <input type="number" id="brows" value="200" min="1"></label>
+        <label class="field">Save as <select id="bformat"><option>csv</option><option>tsv</option><option>xlsx</option><option>parquet</option></select></label>
+      </div>
+      <div class="cols" id="bcols">
+        <div class="colrow colhead"><span>Column</span><span>Type</span><span>Values</span><span>% missing</span><span></span></div>
+      </div>
+      <div class="bar"><button class="btn ghost small" id="badd">Add column</button><span class="spacer"></span><button class="btn" id="bmake">Make table</button></div>
+    </div>
+  </section>
+</main>
+
+<div id="socki" aria-live="polite">
+  <div id="bubble" class="empty" role="button" tabindex="0" aria-label="Socki says. Click to continue.">
+    <span id="say"></span>
+    <span id="more" hidden><span id="pageno"></span><span><b>Click me</b> or press Enter <span class="arrow">▸</span></span></span>
+  </div>
+  <div id="flip">
+    <div id="sock" data-pose="rest" title="Click me" role="button" tabindex="0" aria-label="Socki, the sock puppet. Click for a tip.">
+      <img class="pose rest" src="/socki/resting.svg" alt="" draggable="false">
+      <img class="pose talk" src="/socki/speaking.svg" alt="" draggable="false">
+      <img class="pose error" src="/socki/error.svg" alt="" draggable="false">
+    </div>
+  </div>
+</div>
+<div class="veil" id="veil" hidden>Drop it on me</div>
+
+<script>
+"use strict";
+const TOKEN = "__SP_TOKEN__";
+const $ = (id) => document.getElementById(id);
+let META = null, S = null, RESULT = null, VIEW = "real";
+
+/* ---------------- Socki ---------------- */
+const socki = $("socki"), flip = $("flip"), sock = $("sock"), say = $("say"), bubble = $("bubble"), more = $("more");
+const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pose = (name) => { sock.dataset.pose = name; };
+let state = "idle";            // idle | typing | waiting
+let queue = [], current = null, typeTimer = null, mouthTimer = null, fadeTimer = null;
+let errorPose = false, busy = false;
+
+/* Long messages become pages; each page after the first waits for a click. */
+function pages(text) {
+  const sentences = text.match(/[^.!?]+(?:[.!?]+["')”]?|$)\s*/g) || [text];
+  const out = [];
+  let page = "";
+  for (const sentence of sentences) {
+    if (page && (page + sentence).length > 150) { out.push(page.trim()); page = ""; }
+    page += sentence;
+  }
+  if (page.trim()) out.push(page.trim());
+  return out;
+}
+
+function speak(text, opts = {}) {
+  const parts = pages(text);
+  const items = parts.map((t, i) => ({ text: t, error: !!opts.error, page: i + 1, of: parts.length }));
+  if (opts.interrupt === false && state !== "idle") { queue.push(...items); updateMore(); return; }
+  queue = items;
+  startNext();
+}
+
+function startNext() {
+  clearInterval(typeTimer); clearInterval(mouthTimer); clearTimeout(fadeTimer);
+  current = queue.shift() || null;
+  if (!current) { finish(); return; }
+  errorPose = current.error;
+  setState("typing");
+  socki.classList.toggle("oops", current.error);
+  bubble.classList.remove("empty");
+  more.hidden = true;
+  say.textContent = "";
+  faceBubble();
+  let i = 0, open = false;
+  pose(current.error ? "error" : "talk");
+  if (!current.error) mouthTimer = setInterval(() => { open = !open; pose(open ? "talk" : "rest"); }, 120);
+  typeTimer = setInterval(() => {
+    i += 1;
+    say.textContent = current.text.slice(0, i);
+    if (i >= current.text.length) endPage();
+  }, 17);
+}
+
+function endPage() {
+  clearInterval(typeTimer); clearInterval(mouthTimer);
+  say.textContent = current.text;
+  pose(current.error ? "error" : "rest");
+  if (queue.length) { setState("waiting"); updateMore(); }
+  else finish();
+}
+
+function finish() {
+  current = null;
+  setState("idle");
+  more.hidden = true;
+  pose(errorPose ? "error" : "rest");
+  clearTimeout(fadeTimer);
+  fadeTimer = setTimeout(() => { if (state === "idle") bubble.classList.add("empty"); }, 8000);
+}
+
+function updateMore() {
+  more.hidden = !(state === "waiting" && queue.length);
+  if (more.hidden || !current) return;
+  // Page x of y for this message; queued follow-up messages count as "more".
+  $("pageno").textContent = current.of > 1 ? `${current.page} / ${current.of}` : "more to say";
+}
+
+function setState(next) {
+  state = next;
+  for (const c of ["typing", "waiting"]) socki.classList.toggle(c, state === c);
+  socki.classList.toggle("talking", state === "typing" && !(current && current.error));
+}
+
+/* Clicks: finish typing, turn the page, or (when idle) a tip, unless you keep poking. */
+const clicks = [];
+function onSockiClick() {
+  if (state === "waiting") { startNext(); return; }  // turning a page is not poking
+  const now = Date.now();
+  clicks.push(now);
+  while (clicks.length && now - clicks[0] > 4000) clicks.shift();
+  const n = clicks.length;
+  if (n < 3) {
+    if (state === "typing") endPage();   // first clicks fast-forward the text...
+    else if (n === 1) tip();             // ...or ask for a tip (a double click counts once)
+    return;
+  }
+  const POKES = {
+    3: "Hey, I'm right here.",
+    4: "That tickles.",
+    5: "I'm a sock, not a button.",
+    6: "Okay, okay! You knocked my eye off.",
+  };
+  if (n in POKES) {
+    speak(POKES[n], { error: n === 6 });
+    if (n === 6) {
+      clicks.length = 0;
+      setTimeout(() => { if (state === "idle" && errorPose) speak("Found it. Where were we?"); }, 6000);
+    }
+  }
+}
+sock.addEventListener("click", onSockiClick);
+bubble.addEventListener("click", () => { if (state !== "idle") onSockiClick(); });
+for (const el of [sock, bubble]) {
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } });
+}
+document.addEventListener("keydown", (e) => {
+  // Enter turns Socki's page unless you're typing in a field.
+  if (e.key === "Enter" && state === "waiting" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+    e.preventDefault(); startNext();
+  }
+});
+
+const TIPS = {
+  home: [
+    "I make puppets of tables: same columns, types and formats, made-up values. Hand the puppet to an AI and keep the real thing.",
+    "Nothing you drop here leaves this computer. I run on 127.0.0.1 and don't load anything from the internet.",
+    "No data yet? \"Create table\" lets you describe columns and I'll invent the rows.",
+  ],
+  work: [
+    "Change a column's type or action right in its header. Tick several columns to change them together.",
+    "Shape keeps only the structure, Marginals makes each column realistic, Joint also keeps relationships between columns. More realism, more to leak.",
+    "Keep copies real values (shuffled per column). I'll flag it in the report, so use it for things like gene IDs, not people.",
+    "After I make the puppet, flip Real/Puppet at the top to compare, and open the full report for charts.",
+  ],
+  builder: [
+    "Values depend on the type: 18-90 for numbers, a, b, c for categories, 2020-01-01..2024-12-31 for dates, PT-00000 for IDs.",
+    "Try \"Example: patients\" to see a filled-in table description.",
+  ],
+};
+let tipIndex = 0;
+function viewName() { return !$("work").hidden ? (RESULT ? "result" : "work") : !$("builder").hidden ? "builder" : "home"; }
+function tip() {
+  const view = viewName() === "result" ? "work" : viewName();
+  speak(TIPS[view][tipIndex++ % TIPS[view].length]);
+}
+
+/* Walking: when idle, Socki hops to a new spot, facing where he's going. */
+let x = 0, dir = 1;
+function setX(next) {
+  x = next;
+  socki.style.setProperty("--x", `${x}px`);
+  socki.classList.toggle("bubble-left", x > 0);
+}
+function face(d) { dir = d; flip.style.setProperty("--dir", d); }
+function faceBubble() { face(socki.classList.contains("bubble-left") ? -1 : 1); }
+function walkRange() { return Math.max(0, Math.min(window.innerWidth * 0.15, 200)); }
+async function hopOnce(step) {
+  sock.classList.remove("hop");
+  void sock.offsetWidth;  // restart the animation
+  sock.classList.add("hop");
+  setX(x + step);
+  await sleep(420);
+  sock.classList.remove("hop");
+}
+// Socki strolls only now and then, a few hops at a time, and stays put while his bubble
+// is showing, so the text never moves while you read it.
+const canWalk = () => state === "idle" && !busy && !errorPose && !document.hidden && bubble.classList.contains("empty");
+async function walk() {
+  if (REDUCED) return;
+  for (;;) {
+    await sleep(7000 + Math.random() * 7000);
+    if (!canWalk()) continue;
+    const range = walkRange();
+    if (range < 40) continue;
+    const distance = 60 + Math.random() * 90;
+    let d = Math.random() < 0.5 ? -1 : 1;
+    if (Math.abs(x + d * distance) > range) d = -d;
+    const target = Math.max(-range, Math.min(range, x + d * distance));
+    face(d);
+    const hops = Math.max(1, Math.round(Math.abs(target - x) / 36));
+    const step = (target - x) / hops;
+    for (let h = 0; h < hops && canWalk(); h++) await hopOnce(step);
+  }
+}
+window.addEventListener("resize", () => { const r = walkRange(); if (Math.abs(x) > r) setX(Math.sign(x) * r); });
+
+/* Left alone for 15 s: Socki speaks up, a little more each time; welcomes you back. */
+const IDLE_LINES = {
+  home: ["Still here. Drop a table whenever you like.",
+         "Fun fact: I never send anything over the internet. I'm a very private sock.",
+         "No data at hand? I can knit you a made-up table. Try Create table.",
+         "I'll just hop around a bit, then."],
+  work: ["Take your time. Press Make puppet when the columns look right.",
+         "Tip: tick several columns to change them in one go.",
+         "Can't decide on a level? Marginals is a good start; Joint if your pipeline needs relationships between columns.",
+         "I'm not going anywhere. Well, a few hops left and right."],
+  result: ["Your puppet is ready to download whenever you are.",
+           "The full report has charts comparing the real data and the puppet.",
+           "Want more realism or more safety? Move the dial and make another one.",
+           "Still admiring the puppet? Me too."],
+  builder: ["Need ideas? \"Example: patients\" fills in a table for you.",
+            "IDs follow your pattern: 0 is a digit, X a letter, the rest stays as typed.",
+            "Rows can go up to five million, if you have the patience.",
+            "Knitting needles ready whenever you are."],
+};
+// After two helpful lines, Socki gets sarcastic. Marco first, the rest shuffled.
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const SARCASM = [...shuffle([
+  "Don't mind me. I'll just stand here. On your desk. Being a sock.",
+  "Take your time. I have literally nothing else going on.",
+  "Is this the part where we stare at each other?",
+  "I wonder what Marco is up to?",
+  "I could be in a drawer right now. Warm. Folded. Paired.",
+  "Fun fact: socks have feelings. Mostly boredom.",
+  "Somewhere a washing machine is eating my cousin. Thanks for asking.",
+  "If you're waiting for me to do it myself: I have no hands. I am the hand thing.",
+  "Still deciding? No pressure. Only my entire purpose.",
+  "I've been anonymising my own thoughts. There's nothing left.",
+  "This is your 5th coffee break today...",
+  "I'll count the pixels. One. Two. This is going great.",
+])];
+// While Socki is busy (reading a file, making a puppet) and it takes a while.
+const BUSY_LINES = [
+  "Knit one, purl two. No peeking.",
+  "First time seeing data written so small.",
+  "Crunching the numbers. Well, gently nibbling them.",
+  "This is the part where I pretend to work hard. Except I'm actually working hard.",
+  "If anyone asks, this is called \"rigorous\".",
+  "Counting rows. Losing count. Starting over. Kidding.",
+  "Still faster than doing it by hand. Probably. I don't have hands.",
+];
+let lastActivity = Date.now(), idleSpoken = 0, busyStart = 0, lastBusyLine = 0, busyIndex = 0;
+function activity() {
+  if (idleSpoken >= 2 && state === "idle") speak("Oh, you're back!");
+  idleSpoken = 0;
+  lastActivity = Date.now();
+}
+for (const ev of ["mousedown", "keydown", "wheel", "touchstart", "dragenter", "input"]) {
+  window.addEventListener(ev, activity, { passive: true, capture: true });
+}
+let lastMove = 0;
+window.addEventListener("mousemove", () => { const now = Date.now(); if (now - lastMove > 1000) { lastMove = now; activity(); } }, { passive: true });
+setInterval(() => {
+  const now = Date.now();
+  if (busy) {
+    // Long wait on Socki's side: a grumble every 10 s, starting after 6 s.
+    if (!busyStart) { busyStart = now; lastBusyLine = now; }
+    if (state === "idle" && now - busyStart > 6000 && now - lastBusyLine > 10000) {
+      speak(BUSY_LINES[busyIndex++ % BUSY_LINES.length]);
+      lastBusyLine = now;
+    }
+    return;
+  }
+  busyStart = 0;
+  // Waiting on you: 15 s for the first line, then 5 s more for each line after it.
+  if (state !== "idle" || document.hidden || now - lastActivity < 15000 + idleSpoken * 5000) return;
+  const lines = [...IDLE_LINES[viewName()].slice(0, 2), ...SARCASM];
+  if (idleSpoken >= lines.length) return;
+  speak(lines[idleSpoken++]);
+  lastActivity = now;
+}, 1000);
+
+walk();
+
+/* ---------------- API ---------------- */
+async function api(path, body, raw) {
+  const res = await fetch(path, { method: "POST", headers: raw ? { "X-SP-Token": TOKEN } : { "X-SP-Token": TOKEN, "Content-Type": "application/json" },
+    body: raw ? body : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({ error: `server answered ${res.status}` }));
+  if (!res.ok) throw new Error(data.error || `server answered ${res.status}`);
+  return data;
+}
+fetch("/api/meta").then((r) => r.json()).then((m) => { META = m; });
+
+/* ---------------- views ---------------- */
+function show(view) {
+  for (const id of ["home", "work", "builder"]) $(id).hidden = id !== view;
+  document.querySelector(".brand").hidden = view !== "home";
+}
+
+/* ---------------- upload ---------------- */
+const drop = $("drop"), veil = $("veil");
+let dragDepth = 0;
+window.addEventListener("dragenter", (e) => { if (!e.dataTransfer.types.includes("Files")) return;
+  dragDepth++; veil.hidden = false; drop.classList.add("over");
+  if (dragDepth === 1) speak("Ooh, data. Let go whenever you're ready."); });
+window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { veil.hidden = true; drop.classList.remove("over"); } });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; veil.hidden = true; drop.classList.remove("over");
+  const f = e.dataTransfer.files[0]; if (f) upload(f); });
+$("browse").onclick = () => $("file").click();
+$("file").onchange = (e) => { if (e.target.files[0]) upload(e.target.files[0]); e.target.value = ""; };
+
+async function upload(file) {
+  speak(`Reading ${file.name}. Just looking, nothing leaves this machine.`);
+  document.body.classList.add("busy"); busy = true;
+  try {
+    const info = await api(`/api/upload?name=${encodeURIComponent(file.name)}`, file, true);
+    openSession(info);
+    introduce(info);
+  } catch (err) { speak(err.message, { error: true }); }
+  finally { document.body.classList.remove("busy"); busy = false; }
+}
+
+function openSession(info) {
+  if (S && S.session !== info.session) api("/api/close", { session: S.session }).catch(() => {});
+  S = info; RESULT = null; VIEW = "real";
+  $("fname").textContent = info.name;
+  const m = info.config.matrix;
+  $("fmeta").textContent = ` · ${info.rows.toLocaleString()} rows × ${info.cols.toLocaleString()} columns`
+    + (m ? ` · omics matrix (${m.model.replace("_", " ")})` : "");
+  const ext = (info.name.match(/\.(csv|tsv|xlsx|parquet)(\.gz)?$/i) || [])[1];
+  $("format").value = ext ? ext.toLowerCase() : "csv";
+  $("rows").value = ""; $("seed").value = info.config.seed;
+  $("result").hidden = true; $("view").hidden = true;
+  setLevel(info.config.fidelity, true);
+  $("colnames").innerHTML = info.preview.columns.map((c) => `<option value="${esc(c)}">`).join("");
+  show("work");
+  renderGrid();
+}
+
+function introduce(info) {
+  const c = info.config, m = c.matrix;
+  const count = (a) => c.columns.filter((x) => x.action === a).length;
+  let text;
+  if (m) {
+    const samples = m.features_axis === "rows" ? info.cols - m.annotation_columns.length : info.rows;
+    text = `This is an omics matrix: ${samples} samples, ${m.model.replace("_", " ")} counts model. I protect the samples, `
+      + `not the genes. ${c.fidelity === "shape" ? "Under 30 samples I start at Shape, the safe level." : "Check the report before going above Marginals."}`;
+  } else {
+    text = `${info.name}: ${info.rows.toLocaleString()} rows, ${info.cols} columns. I guessed every column's type: `
+      + `${count("synthesize")} to synthesize, ${count("pseudonymize")} to pseudonymize`
+      + (count("keep") ? `, ${count("keep")} to keep` : "") + ". Change anything in the column headers, then press Make puppet.";
+  }
+  speak(text);
+  for (const note of info.notes) speak(`Also: ${note}. I'll write those codes back as-is, so your pipeline sees them.`, { interrupt: false });
+}
+
+/* ---------------- fidelity ---------------- */
+const LEVEL_HINTS = {
+  table: { shape: "structure only: right types and formats, random values",
+           marginals: "each column looks real; no links between columns",
+           joint: "also keeps relationships between columns" },
+  matrix: { shape: "real-looking counts; no gene follows the real samples",
+            marginals: "gene-specific values; needs 30+ samples",
+            joint: "plus gene–gene correlation; many samples" },
+};
+const LEVEL_SAY = {
+  shape: "Shape: I keep the structure and draw values evenly. Safest, least realistic.",
+  marginals: "Marginals: every column looks like the real one, but columns don't know about each other.",
+  joint: "Joint: I also keep how columns move together. Most realistic, and I'll measure what that costs in the report.",
+};
+function setLevel(level, quiet) {
+  if (!S) return;
+  S.config.fidelity = level;
+  for (const b of $("level").children) b.classList.toggle("on", b.dataset.l === level);
+  $("levelhint").textContent = LEVEL_HINTS[S.config.matrix ? "matrix" : "table"][level];
+  if (!quiet) speak(LEVEL_SAY[level] + (S.config.matrix && level !== "shape" ? " With few samples that can identify them." : ""));
+}
+$("level").onclick = (e) => { const l = e.target.dataset.l; if (l) setLevel(l); };
+
+/* ---------------- grid ---------------- */
+const ACTION_SAY = {
+  synthesize: "Synthesize: I draw new values from a model of the column. No real value is copied on purpose.",
+  pseudonymize: "Pseudonymize: same format, fake value, e.g. PT-00123 becomes QX-00948. The same ID always gets the same fake, so tables still join.",
+  generalize: "Generalize: I coarsen real values, numbers into ranges and dates into years. Real, but blurry.",
+  keep: "Keep: real values, shuffled within the column. I'll flag it in the report.",
+  drop: "Drop: the column won't be in the puppet at all.",
+};
+const selected = new Set();
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function specOf(name) { return S.config.columns.find((c) => c.name === name); }
+// Safest first; keep and drop last.
+const ACTION_ORDER = ["synthesize", "pseudonymize", "generalize", "keep", "drop"];
+function allowedFor(type) {
+  const allowed = META ? META.allowed[type] : ["keep", "synthesize", "drop"];
+  return ACTION_ORDER.filter((a) => allowed.includes(a));
+}
+
+function renderGrid() {
+  const grid = $("grid");
+  const matrix = !!S.config.matrix;
+  const data = VIEW === "puppet" && RESULT ? RESULT.preview : S.preview;
+  let head = `<thead><tr><th class="rowno">#</th>`;
+  if (VIEW === "puppet" && RESULT) {
+    head += data.columns.map((c) => `<th><div class="hname"><span title="${esc(c)}">${esc(c)}</span></div></th>`).join("");
+  } else {
+    head += S.preview.columns.map((name, j) => {
+      const spec = specOf(name), st = S.stats[j];
+      const codes = spec.params.missing_values || [];
+      const types = (META ? META.types : [spec.type]).map((t) => `<option ${t === spec.type ? "selected" : ""}>${t}</option>`).join("");
+      const actions = allowedFor(spec.type).map((a) => `<option ${a === spec.action ? "selected" : ""}>${a}</option>`).join("");
+      return `<th class="a-${spec.action} ${selected.has(name) ? "sel" : ""}" data-col="${esc(name)}">
+        <label class="hname"><input type="checkbox" class="pick" ${selected.has(name) ? "checked" : ""}>
+          <span title="${esc(name)}">${esc(name)}</span></label>
+        <input class="hrename" placeholder="rename…" value="${esc(spec.rename_to || "")}" aria-label="New name for ${esc(name)}">
+        ${matrix ? "" : `<div class="hrow"><select class="htype" aria-label="Type">${types}</select>
+          <select class="haction" aria-label="Action">${actions}</select></div>`}
+        <div class="hstat">${(st.missing * 100).toFixed(st.missing && st.missing < 0.01 ? 1 : 0)}% missing · ${st.unique.toLocaleString()} unique</div>
+        ${codes.map((c) => `<span class="chip" title="Treated as missing and written back as-is">${esc(c)} = missing<button class="uncode" data-code="${esc(c)}" aria-label="Not a missing code">×</button></span>`).join("")}
+      </th>`;
+    }).join("");
+  }
+  head += "</tr></thead>";
+  const actionOf = (name) => (VIEW === "puppet" ? "" : (specOf(name) || {}).action || "");
+  const body = "<tbody>" + data.rows.map((row, i) => `<tr><td class="rowno">${i + 1}</td>` + row.map((v, j) =>
+    v === null ? `<td class="na a-${actionOf(data.columns[j])}">NA</td>` : `<td class="a-${actionOf(data.columns[j])}" title="${esc(v)}">${esc(v)}</td>`).join("") + "</tr>").join("") + "</tbody>";
+  grid.innerHTML = head + body;
+  const total = VIEW === "puppet" && RESULT ? RESULT.rows : S.rows;
+  $("gridnote").textContent = `Showing ${data.rows.length} of ${total.toLocaleString()} rows`
+    + (S.cols > S.shownCols ? ` and ${S.shownCols} of ${S.cols.toLocaleString()} columns` : "")
+    + (VIEW === "puppet" ? " of the puppet." : ". Columns: tick to select, type and action below each name.");
+  updateBulk();
+}
+
+$("find").addEventListener("change", (e) => {
+  const name = e.target.value, th = [...document.querySelectorAll("th[data-col]")].find((t) => t.dataset.col === name);
+  if (!th) { if (name) speak(`I can't find a column called ${name} in the preview.`); return; }
+  th.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  th.animate([{ boxShadow: "inset 0 0 0 2px #1e1d1b" }, { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1600 });
+  const spec = specOf(name);
+  speak(`${name}: ${spec.type}, set to ${spec.action}.`);
+  e.target.value = "";
+});
+$("grid").addEventListener("change", (e) => {
+  const th = e.target.closest("th[data-col]"); if (!th) return;
+  const name = th.dataset.col, spec = specOf(name);
+  if (e.target.classList.contains("pick")) {
+    e.target.checked ? selected.add(name) : selected.delete(name);
+    th.classList.toggle("sel", e.target.checked); updateBulk(); return;
+  }
+  if (e.target.classList.contains("htype")) {
+    spec.type = e.target.value;
+    if (!allowedFor(spec.type).includes(spec.action)) spec.action = defaultAction(spec.type);
+    speak(`${name} is now ${spec.type}. I set it to ${spec.action}.`);
+  }
+  if (e.target.classList.contains("haction")) { spec.action = e.target.value; speak(ACTION_SAY[spec.action]); }
+  renderGrid();
+});
+$("grid").addEventListener("input", (e) => {
+  if (!e.target.classList.contains("hrename")) return;
+  const spec = specOf(e.target.closest("th").dataset.col);
+  spec.rename_to = e.target.value.trim() || null;
+});
+$("grid").addEventListener("click", (e) => {
+  if (!e.target.classList.contains("uncode")) return;
+  const spec = specOf(e.target.closest("th").dataset.col);
+  spec.params.missing_values = (spec.params.missing_values || []).filter((c) => c !== e.target.dataset.code);
+  if (!spec.params.missing_values.length) delete spec.params.missing_values;
+  speak(`Okay, ${e.target.dataset.code} is a real value in ${spec.name}, not a missing code.`);
+  renderGrid();
+});
+function defaultAction(type) {
+  return { id: "pseudonymize", gene_id: "keep", empty: "keep" }[type] || "synthesize";
+}
+
+/* bulk */
+function updateBulk() {
+  const n = selected.size, bulk = $("bulk");
+  bulk.hidden = !n || !!(S && S.config.matrix) || VIEW === "puppet";
+  if (!n) return;
+  $("bulkcount").textContent = `${n} column${n > 1 ? "s" : ""} selected`;
+  const types = [...selected].map((c) => specOf(c).type);
+  const common = ACTION_ORDER.filter((a) => types.every((t) => allowedFor(t).includes(a)));
+  $("bulkaction").innerHTML = common.map((a) => `<option>${a}</option>`).join("");
+}
+$("bulkapply").onclick = () => {
+  const action = $("bulkaction").value;
+  for (const c of selected) specOf(c).action = action;
+  speak(`${selected.size} columns set to ${action}. ${ACTION_SAY[action].split(": ")[1]}`);
+  renderGrid();
+};
+$("bulkclear").onclick = () => { selected.clear(); renderGrid(); };
+
+/* view toggle */
+$("view").onclick = (e) => { const v = e.target.dataset.v; if (!v) return; VIEW = v;
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === v); renderGrid(); };
+
+$("newfile").onclick = () => { if (S) api("/api/close", { session: S.session }).catch(() => {});
+  S = null; RESULT = null; selected.clear(); show("home"); speak("Ready for the next one."); };
+
+/* ---------------- generate ---------------- */
+$("generate").onclick = async () => {
+  if (!S) return;
+  const btn = $("generate"); btn.disabled = true; busy = true;
+  const rows = parseInt($("rows").value, 10);
+  S.config.n_rows = Number.isFinite(rows) && rows > 0 ? rows : null;
+  S.config.seed = parseInt($("seed").value, 10) || 0;
+  speak(`Knitting your puppet at ${S.config.fidelity} level, then testing what it gives away. Big tables take a little while.`);
+  try {
+    RESULT = await api("/api/generate", { session: S.session, config: S.config, format: $("format").value });
+    showResult();
+  } catch (err) { speak(err.message, { error: true }); }
+  finally { btn.disabled = false; busy = false; }
+};
+
+function showResult() {
+  const r = RESULT, p = r.privacy;
+  $("result").hidden = false; $("view").hidden = false;
+  $("vdot").className = `dot ${p.status}`;
+  $("vlabel").textContent = `Privacy: ${p.label}`;
+  $("vfid").textContent = r.fidelity;
+  $("download").href = r.download; $("download").setAttribute("download", r.downloadName);
+  $("download").textContent = "Download puppet"; $("report").hidden = false;
+  document.querySelector("#result details").hidden = false;
+  $("report").href = r.report;
+  const sym = { good: "✓", warning: "!", critical: "✕", info: "i" };
+  $("checks").innerHTML = p.checks.map((c) => `<li><span class="dot ${c.status}" style="margin-top:5px"></span>
+    <span><b>${esc(c.name)}.</b> ${esc(c.detail)}</span></li>`).join("");
+  VIEW = "puppet"; for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === "puppet");
+  renderGrid();
+  const worst = p.checks.find((c) => c.status === "critical") || p.checks.find((c) => c.status === "warning");
+  if (p.status === "critical") {
+    speak(`Careful: ${worst.name.toLowerCase()}. ${worst.detail} Change that before sharing.`, { error: true });
+  } else if (p.status === "warning") {
+    speak(`Done in ${r.seconds} s, with one thing to look at: ${worst.name.toLowerCase()}. ${worst.detail}`);
+  } else {
+    speak(`Done in ${r.seconds} s. Low risk: my puppet is no closer to your real rows than to strangers. ${r.fidelity} Download it when you're ready.`);
+  }
+  for (const w of r.warnings.slice(0, 2)) speak(`Note: ${w}`, { interrupt: false });
+}
+
+/* ---------------- builder ---------------- */
+let builderCols = [];
+function renderBuilder() {
+  const types = ["integer", "count", "continuous", "categorical", "date", "id", "text", "empty"];
+  const box = $("bcols");
+  box.querySelectorAll(".colrow:not(.colhead)").forEach((n) => n.remove());
+  builderCols.forEach((c, i) => {
+    const row = document.createElement("div");
+    row.className = "colrow";
+    row.innerHTML = `<input value="${esc(c.name)}" data-k="name" aria-label="Column name">
+      <select data-k="type" aria-label="Type">${types.map((t) => `<option ${t === c.type ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <input value="${esc(c.spec)}" data-k="spec" placeholder="${esc((META && META.schemaExamples[c.type]) || "")}" aria-label="Values">
+      <input type="number" min="0" max="100" value="${c.missing}" data-k="missing" aria-label="Percent missing">
+      <button class="x" aria-label="Remove column">×</button>`;
+    row.addEventListener("input", (e) => { const k = e.target.dataset.k; if (!k) return;
+      c[k] = k === "missing" ? Number(e.target.value) : e.target.value;
+      if (k === "type") { c.spec = ""; renderBuilder(); speak(`For ${c.type}, write something like: ${(META && META.schemaExamples[c.type]) || "nothing needed"}.`); } });
+    row.querySelector(".x").onclick = () => { builderCols.splice(i, 1); renderBuilder(); };
+    box.appendChild(row);
+  });
+}
+$("create").onclick = () => {
+  if (!builderCols.length) builderCols = [{ name: "id", type: "id", spec: "ID-00000", missing: 0 }, { name: "value", type: "integer", spec: "1-100", missing: 0 }];
+  renderBuilder(); show("builder");
+  speak("Describe each column and I'll invent the rows. Values depend on the type; the grey hint shows an example.");
+};
+$("bback").onclick = () => { show(S ? "work" : "home"); };
+$("badd").onclick = () => { builderCols.push({ name: `column_${builderCols.length + 1}`, type: "integer", spec: "", missing: 0 }); renderBuilder(); };
+$("preset").onclick = () => {
+  builderCols = [
+    { name: "patient_id", type: "id", spec: "PT-00000", missing: 0 },
+    { name: "age", type: "integer", spec: "18-95", missing: 0 },
+    { name: "sex", type: "categorical", spec: "F, M", missing: 0 },
+    { name: "bmi", type: "continuous", spec: "16.0-42.0", missing: 8 },
+    { name: "diagnosis", type: "categorical", spec: "asthma, copd, healthy, ild", missing: 0 },
+    { name: "visit_date", type: "date", spec: "01.01.2020..31.12.2024", missing: 0 },
+    { name: "notes", type: "text", spec: "4-14", missing: 60 },
+  ];
+  $("bname").value = "patients"; renderBuilder();
+  speak("Here's a patient table with IDs, ages, a Swiss-style date and some free-text notes. Tweak it or press Make table.");
+};
+$("bmake").onclick = async () => {
+  const btn = $("bmake"); btn.disabled = true;
+  try {
+    const info = await api("/api/create", { name: $("bname").value, rows: parseInt($("brows").value, 10) || 100,
+      format: $("bformat").value, columns: builderCols.map((c) => ({ ...c, missing: (c.missing || 0) / 100 })) });
+    openSession(info);
+    RESULT = null;
+    $("result").hidden = false; $("view").hidden = true;
+    $("vdot").className = "dot good"; $("vlabel").textContent = "Made-up table";
+    $("vfid").textContent = "No real data was used.";
+    $("download").href = info.download; $("download").setAttribute("download", info.downloadName);
+    $("download").textContent = "Download table"; $("report").hidden = true; $("checks").innerHTML = "";
+    document.querySelector("#result details").hidden = true;
+    speak(`Made ${info.rows.toLocaleString()} rows from scratch. Download it, or treat it like a real table and make a puppet of it.`);
+  } catch (err) { speak(err.message, { error: true }); }
+  finally { btn.disabled = false; }
+};
+
+/* ---------------- start ---------------- */
+show("home");
+setTimeout(() => speak("Hi, I'm Socki. Drop a table up there and I'll make a puppet of it: same shape, fake contents. Nothing leaves this computer."), 500);
+</script>
+</body>
+</html>

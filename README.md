@@ -22,7 +22,27 @@ sockpuppet init patients.csv -o patients.json   # editable config
 sockpuppet make patients.csv -c patients.json   # -> patients.puppet.csv + report
 sockpuppet make patients.xlsx --fidelity joint --rows 50 --seed 1
 sockpuppet reveal QX-00948                      # puppet ID -> real ID (needs the local key)
+sockpuppet ui                                   # local web interface
 ```
+
+Or use the web interface:
+
+```sh
+sockpuppet ui            # opens http://127.0.0.1:8765 in your browser
+```
+
+Drop a table on the page (or use **Create table** to describe columns and get
+made-up rows). The preview shows every column with its type, action, rename
+field and detected missing-value codes; tick several columns to change them
+together. Pick a fidelity level, press **Make puppet**, compare Real and
+Puppet, read the privacy verdict, open the full report and download the
+puppet. Socki, the sock at the bottom, explains each choice as you make it
+(click him for tips).
+
+The UI runs only on 127.0.0.1, loads nothing from the internet, requires a
+per-session token on every request and refuses other host names. Uploads sit in
+a private temporary folder deleted when the server stops; keys, mappings and
+reports are saved in `~/.sockpuppet` exactly as with `make`.
 
 Formats: CSV, TSV, TXT (delimiter sniffed), optionally gzipped; XLSX; Parquet.
 The puppet is written in the format of the output file's extension.

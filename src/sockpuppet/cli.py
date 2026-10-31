@@ -4,6 +4,7 @@
     sockpuppet init data.csv -o puppet.json     # write an editable config
     sockpuppet make data.csv -c puppet.json     # build the puppet
     sockpuppet reveal QX-00948                  # puppet ID -> real ID (local key)
+    sockpuppet ui                               # local web interface
 """
 
 from __future__ import annotations
@@ -107,6 +108,13 @@ def _cmd_reveal(args) -> int:
     return 0
 
 
+def _cmd_ui(args) -> int:
+    from .ui.server import serve
+
+    serve(port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="sockpuppet", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -134,6 +142,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-report", dest="report", action="store_false",
                     help="skip the privacy and fidelity report")
     sp.set_defaults(func=_cmd_make)
+
+    sp = sub.add_parser("ui", help="open the local web interface (127.0.0.1 only)")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    sp.set_defaults(func=_cmd_ui)
 
     sp = sub.add_parser("reveal", help="turn pseudonymized values back into real ones (needs the local key)")
     sp.add_argument("values", nargs="+")
