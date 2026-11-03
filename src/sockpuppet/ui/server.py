@@ -5,6 +5,9 @@ JSON API. Nothing leaves the machine: the page loads no external resources,
 every API call carries a per-session token, and requests whose Host header is
 not localhost are refused (DNS-rebinding protection). Uploaded files live in a
 private temporary folder that is deleted when the server stops.
+
+A session holds one dataset (a table or an omics matrix) or a bundle of several
+linked ones (multi-omics: metadata plus matrices).
 """
 
 from __future__ import annotations
@@ -23,35 +26,63 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-import pandas as pd
+import numpy as np
 
-from .. import keystore
+from .. import __version__, keystore
 from ..config import ACTIONS, ALLOWED_ACTIONS, COLUMN_TYPES, ConfigError, PuppetConfig
-from ..engine import default_config, make_puppet
-from ..io import FORMATS, detect_format, read_table, to_text_frame, write_table
-from ..report import build_report, render_html
+from ..datasets import (Dataset, Made, as_omics, as_table, default_output_name, detect_links, group_candidates, load,
+                        load_many, make, make_bundle, output_formats, save, save_bundle)
+from ..io import UnsupportedData, to_text_frame, write_table
+from ..omics import MODELS, sample_groups
+from ..omics_io import LABELS, OmicsFormatError
+from ..report import render_html
 from ..schema import EXAMPLES, SchemaError, generate_from_schema
 
 HERE = Path(__file__).resolve().parent
 SOCKI = HERE.parent  # socki-*.svg live next to the package modules
 PREVIEW_ROWS = 50
 PREVIEW_COLS = 80
-MAX_UPLOAD = 2 * 1024 ** 3
+MAX_SAMPLES_LISTED = 2000
+MAX_UPLOAD = 4 * 1024 ** 3
+USER_ERRORS = (ConfigError, SchemaError, ValueError, KeyError, UnsupportedData, OmicsFormatError)
+TABLE_LABELS = {"csv": "CSV", "tsv": "TSV", "xlsx": "Excel", "parquet": "Parquet", "feather": "Feather",
+                "jsonl": "JSON lines", "txt": "text"}
 
 
 @dataclass
 class Session:
     id: str
     folder: Path
-    name: str
-    source: Path
-    df: pd.DataFrame
-    config: PuppetConfig
-    layout: dict
-    puppet: Path | None = None
-    report: str | None = None
-    created: bool = False  # made with "Create table"
+    kind: str                                   # "dataset" | "bundle"
+    datasets: list[Dataset] = field(default_factory=list)
+    files: list[tuple[Path, str]] = field(default_factory=list)   # bundle uploads before opening
+    links: list[dict] = field(default_factory=list)
+    outputs: dict[int, Path] = field(default_factory=dict)
+    reports: dict[int, str] = field(default_factory=dict)
+    bundle_zip: Path | None = None
+    created: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+def _fmt_label(fmt: str) -> str:
+    return LABELS.get(fmt) or TABLE_LABELS.get(fmt, fmt)
+
+
+def _cells(frame) -> list:
+    return frame.astype(object).where(frame.notna(), None).values.tolist()
+
+
+def _matrix_preview(data, k_samples: int = 8, k_features: int = 30) -> dict:
+    """First features (rows) x first samples, with the feature annotations in front."""
+    k = min(k_samples, data.shape[0])
+    block = data.values[:k, :k_features]
+    block = block.toarray() if hasattr(block, "toarray") else np.asarray(block)
+    feats = data.features.head(k_features)
+    feats = feats.astype(object).where(feats.notna(), None)
+    rows = [list(feats.iloc[r]) + [None if np.isnan(v) else float(v) for v in block[:, r]]
+            for r in range(min(k_features, data.shape[1]))]
+    return {"columns": list(data.features.columns) + list(data.samples[:k]), "rows": rows,
+            "annotationCols": data.features.shape[1]}
 
 
 class App:
@@ -63,73 +94,140 @@ class App:
     def close(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # --- helpers ---------------------------------------------------------------
-
-    def new_session(self, name: str, source: Path, df: pd.DataFrame, created=False) -> Session:
-        config, layout = default_config(df)
+    def new_session(self, kind: str) -> Session:
         sid = secrets.token_hex(8)
-        session = Session(sid, source.parent, name, source, df, config, layout, created=created)
+        folder = self.tmp / sid
+        folder.mkdir(mode=0o700)
+        session = Session(sid, folder, kind)
         self.sessions[sid] = session
         return session
 
+    def url(self, s: Session, what: str, i: int | None = None) -> str:
+        return f"/files/{s.id}/{what}?t={self.token}" + (f"&i={i}" if i is not None else "")
+
+    # --- descriptions --------------------------------------------------------------
+
     def describe(self, s: Session) -> dict:
-        df = s.df
-        cols = list(df.columns)
-        shown = cols[:PREVIEW_COLS]
-        head = df[shown].head(PREVIEW_ROWS)
-        stats = []
-        for spec in s.config.columns[:PREVIEW_COLS]:
-            col = df[spec.name]
-            stats.append({"missing": float(col.isna().mean()), "unique": int(col.nunique())})
+        if s.kind == "dataset":
+            return {"session": s.id, "mode": s.datasets[0].kind, "created": s.created, **self.describe_dataset(s, 0)}
+        links = [{"omics": link["omics"], "table": link["table"], "column": link["column"],
+                  "matched": link["matched"], "samples": link["samples"],
+                  "groupCandidates": group_candidates(s.datasets, link)} for link in s.links]
+        return {"session": s.id, "mode": "bundle", "name": f"{len(s.datasets)} files",
+                "datasets": [self.describe_dataset(s, i) for i in range(len(s.datasets))], "links": links}
+
+    def describe_dataset(self, s: Session, i: int) -> dict:
+        ds = s.datasets[i]
+        base = {"index": i, "name": ds.name, "kind": ds.kind, "rows": ds.rows, "cols": ds.cols,
+                "sourceFormat": ds.source_format, "formatLabel": _fmt_label(ds.source_format),
+                "outputs": [[f, label] for f, label in output_formats(ds)], "config": ds.config.to_dict()}
+        return {**base, **(self._describe_table(ds) if ds.kind == "table" else self._describe_omics(ds))}
+
+    def _describe_table(self, ds: Dataset) -> dict:
+        df = ds.df
+        shown = list(df.columns[:PREVIEW_COLS])
+        stats = [{"missing": float(df[c.name].isna().mean()), "unique": int(df[c.name].nunique())}
+                 for c in ds.config.columns[:PREVIEW_COLS]]
+        coded = [(c.name, c.params["missing_values"]) for c in ds.config.columns if c.params.get("missing_values")]
         notes = []
-        coded = [(c.name, c.params["missing_values"]) for c in s.config.columns if c.params.get("missing_values")]
         if coded:
             notes.append("codes: " + "; ".join(f"{n} uses {', '.join(v)} for missing" for n, v in coded[:4])
                          + ("…" if len(coded) > 4 else ""))
-        return {
-            "session": s.id, "name": s.name, "rows": len(df), "cols": len(cols), "shownCols": len(shown),
-            "layout": s.layout, "config": s.config.to_dict(), "stats": stats, "created": s.created,
-            "preview": {"columns": shown, "rows": head.astype(object).where(head.notna(), None).values.tolist()},
-            "notes": notes,
-        }
+        return {"shownCols": len(shown), "stats": stats, "notes": notes,
+                "preview": {"columns": shown, "rows": _cells(df[shown].head(PREVIEW_ROWS))}}
 
-    def generate(self, s: Session, body: dict) -> dict:
-        config = PuppetConfig.from_dict(body["config"])
-        out_format = body.get("format") or s.source.suffix.lstrip(".") or "csv"
-        suffix = {"csv": ".csv", "tsv": ".tsv", "xlsx": ".xlsx", "parquet": ".parquet"}.get(out_format, ".csv")
-        stem = Path(s.name).name.split(".")[0] or "table"
-        out = s.folder / f"{stem}.puppet{suffix}"
-        start = time.perf_counter()
-        key = keystore.load_secret_key()
-        with s.lock:
-            result = make_puppet(s.df, config, key)
-            write_table(result.puppet, out, result.output_specs)
-            report = build_report(s.df, result.puppet, config, key)
-            s.config, s.puppet = config, out
-            s.report = render_html(report, f"{s.name} → {out.name}")
-        run_name = f"{out.name}-{datetime.now():%Y%m%d-%H%M%S}"
-        mapping = {"source": s.name, "puppet": out.name, **result.mapping}
-        run_dir = keystore.save_run(run_name, config.to_dict(), mapping)
-        keystore.write_private(run_dir / "report.html", s.report)
-        keystore.write_private(run_dir / "report.json", json.dumps(report, indent=1) + "\n")
-        shown = list(result.puppet.columns[:PREVIEW_COLS])
-        text = to_text_frame(result.puppet[shown].head(PREVIEW_ROWS), result.output_specs)
-        p = report["privacy"]
-        f = report["fidelity"]
+    def _describe_omics(self, ds: Dataset) -> dict:
+        d, m = ds.data, ds.config.matrix
+        values = d.values
+        lib = np.asarray(values.sum(axis=1)).ravel()
+        nonzero = np.asarray((values != 0).sum(axis=1)).ravel() if d.sparse else (np.nan_to_num(values) != 0).sum(axis=1)
+        groups = sample_groups(d, m)
+        n_list = min(len(d.samples), MAX_SAMPLES_LISTED)
+        samples = [{"name": d.samples[j], "group": str(groups[j]), "lib": float(lib[j]),
+                    "zeros": float(1 - nonzero[j] / max(d.shape[1], 1))} for j in range(n_list)]
+        info = None
+        if d.sample_info is not None:
+            info = {"columns": list(d.sample_info.columns), "rows": _cells(d.sample_info.head(PREVIEW_ROWS))}
+        notes = []
+        if ds.config.fidelity == "shape" and len(d.samples) < 100:
+            notes.append(f"with {len(d.samples)} samples I start at Shape: gene-specific values from so few samples "
+                         "would identify them")
+        return {"samples": samples, "samplesListed": n_list, "featurePreview": _matrix_preview(d),
+                "sampleInfo": info, "sparse": d.sparse, "notes": notes, "models": list(MODELS),
+                "groupCandidates": m.get("group_candidates") or [], "layout": ds.layout}
+
+    # --- making --------------------------------------------------------------------
+
+    def _result(self, s: Session, i: int, made: Made, out: Path, seconds: float) -> dict:
+        report = made.report
+        p, f = report["privacy"], report["fidelity"]
+        if made.dataset.kind == "table":
+            shown = list(made.puppet.columns[:PREVIEW_COLS])
+            text = to_text_frame(made.puppet[shown].head(PREVIEW_ROWS), made.output_specs)
+            preview, rows = {"columns": shown, "rows": _cells(text)}, len(made.puppet)
+        else:
+            preview, rows = _matrix_preview(made.puppet), made.puppet.shape[0]
         return {
-            "seconds": round(time.perf_counter() - start, 1),
-            "preview": {"columns": shown, "rows": text.astype(object).where(text.notna(), None).values.tolist()},
-            "rows": len(result.puppet),
+            "index": i, "seconds": round(seconds, 1), "preview": preview, "rows": rows,
             "privacy": {"status": p["status"], "label": p["label"],
                         "checks": [{"name": c["name"], "status": c["status"], "detail": c["detail"]} for c in p["checks"]]},
-            "fidelity": _fidelity_line(report),
-            "fidelityStatus": f.get("column_status") or f.get("status"),
-            "warnings": result.warnings,
-            "download": f"/files/{s.id}/puppet?t={self.token}",
-            "downloadName": out.name,
-            "report": f"/files/{s.id}/report?t={self.token}",
-            "runDir": str(run_dir),
+            "fidelity": _fidelity_line(report), "fidelityStatus": f.get("column_status") or f.get("status"),
+            "warnings": made.warnings, "download": self.url(s, "puppet", i), "downloadName": out.name,
+            "report": self.url(s, "report", i),
         }
+
+    def _store(self, s: Session, i: int, made: Made, fmt: str) -> Path:
+        out = s.folder / "out" / default_output_name(made.dataset, fmt)
+        out.parent.mkdir(exist_ok=True)
+        save(made, out, fmt)
+        s.outputs[i] = out
+        s.reports[i] = render_html(made.report, f"{made.dataset.name} → {out.name}")
+        run = keystore.save_run(f"{out.name}-{datetime.now():%Y%m%d-%H%M%S}", made.dataset.config.to_dict(),
+                                {"source": made.dataset.name, "puppet": out.name, **made.mapping})
+        keystore.write_private(run / "report.html", s.reports[i])
+        keystore.write_private(run / "report.json", json.dumps(made.report, indent=1, default=str) + "\n")
+        return out
+
+    def generate(self, s: Session, body: dict) -> dict:
+        i = int(body.get("index", 0))
+        ds = s.datasets[i]
+        config = PuppetConfig.from_dict(body["config"])
+        fmt = body.get("format") or output_formats(ds)[0][0]
+        if fmt not in dict(output_formats(ds)):
+            raise ValueError(f"{ds.name} can't be saved as {fmt}")
+        start = time.perf_counter()
+        with s.lock:
+            ds.config = config
+            made = make(ds, config, keystore.load_secret_key())
+            out = self._store(s, i, made, fmt)
+        return self._result(s, i, made, out, time.perf_counter() - start)
+
+    def generate_bundle(self, s: Session, body: dict) -> dict:
+        start = time.perf_counter()
+        configs, formats = body.get("configs") or {}, body.get("formats") or {}
+        group = body.get("groupColumn") or None
+        with s.lock:
+            for key, cfg in configs.items():
+                s.datasets[int(key)].config = PuppetConfig.from_dict(cfg)
+            made = make_bundle(s.datasets, s.links, group, keystore.load_secret_key())
+            results, fmts = [], {}
+            for i, m in enumerate(made):
+                fmt = formats.get(str(i)) or output_formats(m.dataset)[0][0]
+                fmts[i] = fmt
+                results.append(self._result(s, i, m, self._store(s, i, m, fmt), 0))
+            s.bundle_zip = s.folder / "out" / "bundle.puppet.zip"
+            save_bundle(made, s.bundle_zip, fmts)
+        return {"seconds": round(time.perf_counter() - start, 1), "results": results,
+                "download": self.url(s, "bundle"), "downloadName": s.bundle_zip.name}
+
+    def convert(self, s: Session, body: dict) -> dict:
+        i = int(body.get("index", 0))
+        with s.lock:
+            ds = s.datasets[i]
+            s.datasets[i] = as_table(ds) if body.get("to") == "table" else as_omics(ds, body.get("axis", "rows"))
+            if s.kind == "bundle":
+                s.links = detect_links(s.datasets)
+        return self.describe(s)
 
 
 def _fidelity_line(report: dict) -> str:
@@ -176,7 +274,7 @@ def make_handler(app: App, port: int):
                 pass  # the page went away mid-response (reload, navigation)
 
         def _json(self, code: int, obj):
-            self._send(code, json.dumps(obj).encode(), "application/json")
+            self._send(code, json.dumps(obj, default=str).encode(), "application/json")
 
         def _error(self, code: int, message: str):
             self._json(code, {"error": message})
@@ -193,6 +291,10 @@ def make_handler(app: App, port: int):
                 self._error(404, "this file is no longer open; drop it again")
             return s
 
+        def _file(self, path: Path, name: str, ctype: str = "application/octet-stream"):
+            self._send(200, path.read_bytes(), ctype,
+                       {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
         # --- GET -------------------------------------------------------------------
         def do_GET(self):
             if not self._host_ok():
@@ -200,30 +302,36 @@ def make_handler(app: App, port: int):
             url = urlparse(self.path)
             parts = [p for p in url.path.split("/") if p]
             query = parse_qs(url.query)
+            csp = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                                              "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"}
             if not parts:
                 page = (HERE / "index.html").read_text().replace("__SP_TOKEN__", app.token)
-                page = page.replace("__SP_FORMATS__", json.dumps(sorted(set(FORMATS))))
-                return self._send(200, page.encode(), "text/html; charset=utf-8", {
-                    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                                               "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
+                return self._send(200, page.encode(), "text/html; charset=utf-8", csp)
+            if parts == ["levels"]:  # explainer page for the fidelity levels
+                return self._send(200, (HERE / "levels.html").read_bytes(), "text/html; charset=utf-8", csp)
+            if parts == ["levels.js"]:
+                return self._send(200, (HERE / "levels.js").read_bytes(), "text/javascript; charset=utf-8")
             if parts[0] == "socki" and len(parts) == 2 and parts[1] in ("resting.svg", "speaking.svg", "error.svg"):
                 svg = (SOCKI / f"socki-{parts[1]}").read_bytes()
                 return self._send(200, svg, "image/svg+xml", {"Cache-Control": "max-age=3600"})
             if parts[0] == "api" and parts[1:] == ["meta"]:
                 return self._json(200, {"types": list(COLUMN_TYPES), "actions": list(ACTIONS),
                                         "allowed": {t: sorted(a) for t, a in ALLOWED_ACTIONS.items()},
-                                        "schemaExamples": EXAMPLES})
+                                        "schemaExamples": EXAMPLES, "home": str(keystore.home()),
+                                        "version": __version__, "formats": LABELS})
             if parts[0] == "files" and len(parts) == 3:
                 if not self._token_ok((query.get("t") or [None])[0]):
                     return
                 s = self._session(parts[1])
                 if s is None:
                     return
-                if parts[2] == "puppet" and s.puppet and s.puppet.exists():
-                    return self._send(200, s.puppet.read_bytes(), "application/octet-stream", {
-                        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(s.puppet.name)}"})
-                if parts[2] == "report" and s.report:
-                    return self._send(200, s.report.encode(), "text/html; charset=utf-8")
+                i = int((query.get("i") or ["0"])[0])
+                if parts[2] == "puppet" and i in s.outputs and s.outputs[i].exists():
+                    return self._file(s.outputs[i], s.outputs[i].name)
+                if parts[2] == "report" and i in s.reports:
+                    return self._send(200, s.reports[i].encode(), "text/html; charset=utf-8")
+                if parts[2] == "bundle" and s.bundle_zip and s.bundle_zip.exists():
+                    return self._file(s.bundle_zip, s.bundle_zip.name, "application/zip")
                 return self._error(404, "nothing generated yet")
             self._error(404, "not found")
 
@@ -234,35 +342,49 @@ def make_handler(app: App, port: int):
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_UPLOAD:
-                return self._error(413, "files over 2 GB aren't supported in the UI; use the command line")
+                return self._error(413, "files over 4 GB aren't supported in the UI; use the command line")
             try:
                 if url.path == "/api/upload":
                     return self._upload(url, length)
                 body = json.loads(self.rfile.read(length) or b"{}")
-                if url.path == "/api/generate":
-                    s = self._session(body.get("session", ""))
-                    if s:
-                        self._json(200, app.generate(s, body))
-                elif url.path == "/api/create":
-                    self._create(body)
-                elif url.path == "/api/close":
+                if url.path == "/api/quit":
+                    self._json(200, {"ok": True})
+                    threading.Thread(target=self.server.shutdown, daemon=True).start()
+                    return
+                if url.path == "/api/create":
+                    return self._create(body)
+                if url.path == "/api/close":
                     s = app.sessions.pop(body.get("session", ""), None)
                     if s:
                         shutil.rmtree(s.folder, ignore_errors=True)
-                    self._json(200, {"ok": True})
+                    return self._json(200, {"ok": True})
+                s = self._session(body.get("session", ""))
+                if s is None:
+                    return
+                if url.path == "/api/generate":
+                    self._json(200, app.generate(s, body))
+                elif url.path == "/api/bundle/open":
+                    self._open_bundle(s)
+                elif url.path == "/api/bundle/generate":
+                    self._json(200, app.generate_bundle(s, body))
+                elif url.path == "/api/convert":
+                    self._json(200, app.convert(s, body))
+                elif url.path == "/api/remove":
+                    with s.lock:
+                        s.datasets.pop(int(body["index"]))
+                        s.links = detect_links(s.datasets)
+                    self._json(200, app.describe(s))
                 else:
                     self._error(404, "not found")
-            except (ConfigError, SchemaError, ValueError, KeyError) as e:
+            except USER_ERRORS as e:
                 self._error(400, str(e))
             except Exception as e:  # noqa: BLE001 - report anything to the page, details to the terminal
                 traceback.print_exc()
                 self._error(500, f"{type(e).__name__}: {e}")
 
-        def _upload(self, url, length: int):
-            name = Path((parse_qs(url.query).get("name") or ["table.csv"])[0]).name or "table.csv"
-            folder = app.tmp / secrets.token_hex(8)
-            folder.mkdir(mode=0o700)
-            path = folder / name
+        def _receive(self, folder: Path, name: str, length: int) -> Path:
+            path = folder / "in" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
             with open(path, "wb") as f:
                 remaining = length
                 while remaining > 0:
@@ -271,28 +393,67 @@ def make_handler(app: App, port: int):
                         break
                     f.write(chunk)
                     remaining -= len(chunk)
+            return path
+
+        def _upload(self, url, length: int):
+            query = parse_qs(url.query)
+            raw_name = (query.get("name") or ["table.csv"])[0]
+            name = Path(raw_name).name or "table.csv"
+            bundle = (query.get("bundle") or [None])[0]
+            if bundle:  # several files: store now, open together with /api/bundle/open
+                s = app.new_session("bundle") if bundle == "new" else self._session(bundle)
+                if s is None:
+                    return
+                # Files from a dropped folder keep their relative path, so a 10x folder stays together.
+                parts = [p for p in Path(raw_name.replace("\\", "/")).parts if p not in ("", "/", ".")]
+                if any(p == ".." for p in parts) or Path(raw_name).is_absolute():
+                    return self._error(400, f"unsafe file name: {raw_name}")
+                rel = Path(*parts) if len(parts) > 1 else Path(f"{len(s.files):03d}-{name}")
+                path = self._receive(s.folder, str(rel), length)
+                s.files.append((path, str(rel) if len(parts) > 1 else name))
+                return self._json(200, {"session": s.id, "files": [n for _, n in s.files]})
+            s = app.new_session("dataset")
+            path = self._receive(s.folder, name, length)
             try:
-                detect_format(path, reading=True)
-                df = read_table(path)
+                ds = load(path, name)
             except Exception as e:  # noqa: BLE001
-                shutil.rmtree(folder, ignore_errors=True)
+                app.sessions.pop(s.id, None)
+                shutil.rmtree(s.folder, ignore_errors=True)
                 return self._error(400, f"I couldn't read {name}: {e}")
-            if df.shape[1] == 0 or len(df) == 0:
-                shutil.rmtree(folder, ignore_errors=True)
+            if ds.rows == 0 or ds.cols == 0:
+                app.sessions.pop(s.id, None)
                 return self._error(400, f"{name} has no rows or no columns")
-            self._json(200, app.describe(app.new_session(name, path, df)))
+            s.datasets = [ds]
+            s.files.append((path, name))  # so files added later can join it in a bundle
+            self._json(200, app.describe(s))
+
+        def _open_bundle(self, s: Session):
+            try:
+                with s.lock:
+                    s.datasets = load_many([p for p, _ in s.files], [n for _, n in s.files])
+                    s.links = detect_links(s.datasets)
+            except Exception as e:  # noqa: BLE001
+                return self._error(400, f"I couldn't read one of the files: {e}")
+            if not s.datasets:
+                return self._error(400, "none of these files had data I can read")
+            # One dataset (e.g. a set of per-sample files merged into one matrix) or several linked ones
+            s.kind = "dataset" if len(s.datasets) == 1 else "bundle"
+            s.created = False
+            self._json(200, app.describe(s))
 
         def _create(self, body: dict):
             df = generate_from_schema(body.get("columns") or [], int(body.get("rows") or 100), int(body.get("seed") or 0))
-            suffix = {"csv": ".csv", "tsv": ".tsv", "xlsx": ".xlsx", "parquet": ".parquet"}.get(body.get("format"), ".csv")
-            folder = app.tmp / secrets.token_hex(8)
-            folder.mkdir(mode=0o700)
-            path = folder / f"{(body.get('name') or 'table').strip() or 'table'}{suffix}"
+            fmt = body.get("format") if body.get("format") in ("csv", "tsv", "xlsx", "parquet", "feather", "jsonl") else "csv"
+            s = app.new_session("dataset")
+            name = f"{(body.get('name') or 'table').strip() or 'table'}.{fmt}"
+            path = s.folder / name
             write_table(df, path)
-            s = app.new_session(path.name, path, df, created=True)
-            s.puppet = path  # the made-up table is itself the download
+            s.datasets = [load(path, name)]
+            s.files.append((path, name))
+            s.created = True
+            s.outputs[0] = path  # the made-up table is itself the download
             info = app.describe(s)
-            info["download"] = f"/files/{s.id}/puppet?t={app.token}"
+            info["download"] = app.url(s, "puppet", 0)
             info["downloadName"] = path.name
             self._json(200, info)
 
@@ -310,7 +471,7 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
     else:
         raise OSError(f"no free port between {port} and {port + 19}")
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    print(f"Sock Puppet UI at {url} (local only; Ctrl+C to stop)")
+    print(f"Sock Puppet UI at {url} (local only; Ctrl+C to stop)", flush=True)
     if open_browser:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
     try:

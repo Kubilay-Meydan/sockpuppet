@@ -23,6 +23,9 @@
   --keep: #fbf1dc;
   --drop: #efede8;
   --pseudo: #eef0f4;
+  --real: #1e1d1b;
+  --kept: #9a968d;
+  --puppet: #df5b27;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --socki-h: clamp(140px, 25vh, 290px);
@@ -72,6 +75,7 @@ a.btn { text-decoration: none; display: inline-block; }
 .field input, .field select, select.mini, input.mini { border: 1px solid var(--line-2); background: var(--surface);
   border-radius: 7px; padding: 5px 8px; }
 .field input { width: 86px; }
+.field input[type=checkbox] { width: auto; margin: 0; accent-color: var(--ink); }
 .hint { color: var(--muted); font-size: 12.5px; }
 
 .bulk { background: var(--ink); color: var(--btn-ink); border-radius: 10px; padding: 6px 8px 6px 14px; }
@@ -187,29 +191,120 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
   #bubble::before, #socki.bubble-left #bubble::before { left: calc(50% - 6px); right: auto; bottom: -7px; transform: rotate(-45deg); }
   .colrow { grid-template-columns: 1fr 1fr; }
 }
+/* level explainer popover */
+#levelpop { position: fixed; z-index: 45; width: min(540px, calc(100vw - 32px)); padding: 14px 16px 10px;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(30, 29, 27, .12); pointer-events: none; animation: popin .14s ease-out; }
+#levelpop::before { content: ""; position: absolute; left: var(--caret, 50%); width: 10px; height: 10px; background: var(--surface);
+  border: 1px solid var(--line-2); transform: translateX(-50%) rotate(45deg); }
+#levelpop:not(.above)::before { top: -6px; border-right: 0; border-bottom: 0; }
+#levelpop.above::before { bottom: -6px; border-left: 0; border-top: 0; }
+#levelpop .lp-head { display: flex; align-items: baseline; gap: 10px; }
+#levelpop .lp-head b { font-size: 14px; }
+#levelpop .lp-tag { font: 500 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2);
+  border: 1px solid var(--line-2); border-radius: 99px; padding: 3px 7px; }
+#levelpop p { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+#levelpop svg { display: block; width: 100%; height: auto; margin-top: 8px; }
+#levelpop svg text { font-family: var(--sans); fill: var(--ink-2); }
+#levelpop svg .lv-title { font-size: 19px; font-weight: 600; fill: var(--ink); letter-spacing: .04em; text-transform: uppercase; }
+#levelpop svg .lv-num { font-family: var(--mono); font-size: 17px; }
+#levelpop svg .lv-stat { font-family: var(--mono); font-size: 18px; fill: var(--ink); }
+#levelpop .lp-foot { font-size: 12px; color: var(--muted); margin-top: 4px; }
+@keyframes popin { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) {
   #socki, #flip { transition: none; }
   #socki #sock, #socki #bubble, #more .arrow { animation: none !important; }
 }
+/* Menu: top right */
+#menubtn { position: fixed; top: 14px; right: max(16px, env(safe-area-inset-right)); z-index: 40; width: 36px; height: 36px;
+  border-radius: 50%; border: 0; background: var(--btn); color: var(--btn-ink); font-size: 16px; line-height: 1; letter-spacing: 1px; }
+#menubtn:hover, #menubtn[aria-expanded="true"] { background: var(--btn-hover); }
+#menu { position: fixed; top: 56px; right: max(16px, env(safe-area-inset-right)); z-index: 40; min-width: 240px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 10px 30px rgba(30, 29, 27, .12); }
+#menu button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 16px; border: 0;
+  background: transparent; text-align: left; padding: 7px 10px; border-radius: 7px; color: var(--ink); }
+#menu button:hover:not(:disabled), #menu button:focus-visible { background: var(--bg); }
+#menu button:disabled { color: var(--muted); cursor: default; }
+#menu .sep { height: 1px; background: var(--line); margin: 5px 4px; }
+#menu .check { width: 14px; text-align: center; color: var(--ink); }
+#menu .quit { color: var(--crit); }
+#work > .bar:first-child, #builder .card > .bar:first-child { padding-right: 48px; }
+#menu .ctxlabel { padding: 6px 10px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.stopped { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--bg); text-align: center; }
+.stopped p { color: var(--ink-2); }
 .veil { position: fixed; inset: 0; background: rgba(245, 243, 238, .82); display: grid; place-items: center; z-index: 30;
   font-size: 20px; font-weight: 600; border: 3px dashed var(--ink); }
 .busy { opacity: .6; pointer-events: none; }
+
+/* Workspace layout: optional file list (bundles) + editor */
+.workbody { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+#files { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.fileitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--line);
+  background: var(--surface); border-radius: 10px; padding: 8px 10px; }
+.fileitem.on { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--ink); }
+.fileitem .fname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fileitem .fsub { color: var(--muted); font-size: 12px; }
+.fileitem > span:nth-child(2) { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; border: 1px solid var(--line-2); border-radius: 999px;
+  padding: 0 6px; color: var(--ink-2); flex: none; }
+.links { border: 1px dashed var(--line-2); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.links .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.links b { font-weight: 600; }
+.tabs { display: inline-flex; gap: 4px; }
+.tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 4px 8px; color: var(--ink-2); }
+.tabs button.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.groups { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.gchip { border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 9px; font-size: 12px; background: #fff; color: var(--ink-2); }
+.gchip.small { border-color: var(--warn); color: var(--warn); }
+.ginput { width: 160px; border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 2px 6px; font: inherit; }
+.ginput:hover, .ginput:focus { border-color: var(--line-2); background: #fff; }
+.grid td.num { text-align: right; }
+.grid th.annot { background: #f0eee8; }
+@media (max-width: 900px) { .workbody { flex-direction: column; } #files { width: auto; flex-direction: row; overflow-x: auto; } .fileitem { min-width: 200px; } }
 </style>
 </head>
 <body>
 <div class="brand">Sock Puppet</div>
+<button id="menubtn" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Menu">•••</button>
+<div id="menu" role="menu" hidden>
+  <button role="menuitem" data-m="new">New file</button>
+  <button role="menuitem" data-m="create">Create table</button>
+  <div id="menuctx"></div>
+  <div class="sep" role="separator"></div>
+  <button role="menuitem" data-m="report">Open last report</button>
+  <button role="menuitem" data-m="download">Download puppet</button>
+  <div class="sep" role="separator"></div>
+  <button role="menuitemcheckbox" data-m="quiet" aria-checked="false">Quiet Socki <span class="check"></span></button>
+  <button role="menuitemcheckbox" data-m="still" aria-checked="false">Socki stays still <span class="check"></span></button>
+  <div class="sep" role="separator"></div>
+  <button role="menuitem" data-m="levels">How the fidelity levels work</button>
+  <button role="menuitem" data-m="files">Where my files are saved</button>
+  <button role="menuitem" data-m="keys">Keyboard shortcuts</button>
+  <button role="menuitem" data-m="about">About Sock Puppet</button>
+  <div class="sep" role="separator"></div>
+  <button role="menuitem" data-m="quit" class="quit">Quit</button>
+</div>
+<div id="levelpop" role="tooltip" hidden>
+  <div class="lp-head"><b id="lptitle"></b><span class="lp-tag" id="lptag"></span></div>
+  <p id="lptext"></p>
+  <svg id="lpsvg" aria-hidden="true"></svg>
+  <p class="lp-foot" id="lpfoot"></p>
+</div>
+<div class="stopped" id="stopped" hidden><div><h2>Sock Puppet has stopped.</h2><p>You can close this tab. Run <code>sockpuppet ui</code> to start again.</p></div></div>
 
 <main id="stage">
   <section id="home">
     <div class="drop" id="drop">
       <h1>Drag and drop data to anonymise</h1>
-      <p>CSV, TSV, Excel or Parquet. It stays on this computer.</p>
+      <p>Tables (CSV, TSV, Excel, Parquet, Feather) and omics files (AnnData, 10x, Loom, GCT, GEO, featureCounts, Salmon…).
+        Drop several files or a folder to link them. It stays on this computer.</p>
       <div class="or">
         <button class="btn ghost" id="browse">Choose a file</button>
         <span>or</span>
         <button class="btn" id="create">Create table</button>
       </div>
-      <input type="file" id="file" hidden accept=".csv,.tsv,.tab,.txt,.data,.gz,.xlsx,.parquet,.pq">
+      <input type="file" id="file" hidden multiple>
     </div>
   </section>
 
@@ -220,37 +315,67 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
       <input class="mini" id="find" placeholder="Find column" aria-label="Find column" list="colnames" style="width:170px">
       <datalist id="colnames"></datalist>
       <div class="seg" id="view" hidden><button data-v="real" class="on">Real</button><button data-v="puppet">Puppet</button></div>
+      <button class="btn ghost small" id="addfiles" title="Add files and link them">Add files</button>
       <button class="btn ghost small" id="newfile">New file</button>
     </div>
-    <div class="bar">
-      <span class="field">Fidelity</span>
-      <div class="seg" id="level">
-        <button data-l="shape">Shape</button><button data-l="marginals">Marginals</button><button data-l="joint">Joint</button>
+    <div class="workbody">
+      <aside id="files" hidden aria-label="Files in this bundle"></aside>
+      <div class="editor">
+        <div class="links" id="links" hidden></div>
+        <div class="bar">
+          <span class="field">Fidelity</span>
+          <div class="seg" id="level">
+            <button data-l="shape" aria-describedby="levelpop">Shape</button><button data-l="marginals" aria-describedby="levelpop">Marginals</button><button data-l="joint" aria-describedby="levelpop">Joint</button>
+          </div>
+          <span class="hint" id="levelhint"></span>
+          <span class="spacer"></span>
+          <span id="tablectl" class="bar">
+            <label class="field">Rows <input type="number" id="rows" min="1" placeholder="same"></label>
+          </span>
+          <span id="omicsctl" class="bar" hidden>
+            <label class="field">Model <select id="model" class="mini"></select></label>
+            <label class="field">Samples <input type="number" id="samplesout" min="1" placeholder="same"></label>
+            <label class="field" id="rankfield">Factors <input type="number" id="rank" min="0" max="20" placeholder="2" style="width:60px"></label>
+            <label class="field"><input type="checkbox" id="keepannot" checked> keep feature annotations</label>
+          </span>
+          <label class="field">Seed <input type="number" id="seed" value="0" style="width:64px"></label>
+          <label class="field">Save as <select id="format" class="mini"></select></label>
+          <button class="btn" id="generate">Make puppet</button>
+        </div>
+        <div class="bar" id="groupbar" hidden>
+          <span class="field">Groups</span>
+          <select id="gsource" class="mini" aria-label="Where sample groups come from"></select>
+          <span id="gpattern" class="bar" hidden>
+            <label class="field">split at <select id="gsep" class="mini"><option value="_">_</option><option value="-">-</option><option value=".">.</option><option value=" ">space</option></select></label>
+            <label class="field">part <select id="gpart" class="mini"></select></label>
+          </span>
+          <span class="groups" id="gchips"></span>
+        </div>
+        <div class="bar bulk" id="bulk" hidden>
+          <span id="bulkcount"></span>
+          <select id="bulkaction" aria-label="Action for selected columns"></select>
+          <button class="btn ghost small" id="bulkapply">Apply</button>
+          <span class="spacer"></span>
+          <button class="btn ghost small" id="bulkclear">Clear selection</button>
+        </div>
+        <div class="result" id="result" hidden>
+          <span class="verdict"><span class="dot" id="vdot"></span><span id="vlabel"></span></span>
+          <span class="meta" id="vfid"></span>
+          <span class="spacer"></span>
+          <a class="btn ghost small" id="report" target="_blank" rel="noopener">Full report</a>
+          <a class="btn small" id="download">Download puppet</a>
+          <a class="btn small" id="downloadall" hidden>Download all (zip)</a>
+          <details><summary>Privacy checks</summary><ul class="checks" id="checks"></ul></details>
+        </div>
+        <div class="tabs" id="otabs" hidden role="tablist">
+          <button data-t="samples" class="on" role="tab">Samples</button><button data-t="features" role="tab">Features</button><button data-t="info" role="tab">Sample table</button>
+        </div>
+        <div class="gridwrap"><table class="grid" id="grid"></table></div>
+        <div class="hint" id="gridnote"></div>
       </div>
-      <span class="hint" id="levelhint"></span>
-      <span class="spacer"></span>
-      <label class="field">Rows <input type="number" id="rows" min="1" placeholder="same"></label>
-      <label class="field">Seed <input type="number" id="seed" value="0"></label>
-      <label class="field">Save as <select id="format"><option>csv</option><option>tsv</option><option>xlsx</option><option>parquet</option></select></label>
-      <button class="btn" id="generate">Make puppet</button>
     </div>
-    <div class="bar bulk" id="bulk" hidden>
-      <span id="bulkcount"></span>
-      <select id="bulkaction" aria-label="Action for selected columns"></select>
-      <button class="btn ghost small" id="bulkapply">Apply</button>
-      <span class="spacer"></span>
-      <button class="btn ghost small" id="bulkclear">Clear selection</button>
-    </div>
-    <div class="result" id="result" hidden>
-      <span class="verdict"><span class="dot" id="vdot"></span><span id="vlabel"></span></span>
-      <span class="meta" id="vfid"></span>
-      <span class="spacer"></span>
-      <a class="btn ghost small" id="report" target="_blank" rel="noopener">Full report</a>
-      <a class="btn small" id="download">Download puppet</a>
-      <details><summary>Privacy checks</summary><ul class="checks" id="checks"></ul></details>
-    </div>
-    <div class="gridwrap"><table class="grid" id="grid"></table></div>
-    <div class="hint" id="gridnote"></div>
+    <input type="file" id="morefiles" hidden multiple>
+    <input type="file" id="importfile" hidden accept=".json,application/json">
   </section>
 
   <section id="builder" hidden>
@@ -285,11 +410,14 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
 </div>
 <div class="veil" id="veil" hidden>Drop it on me</div>
 
+<script src="/levels.js"></script>
 <script>
 "use strict";
 const TOKEN = "__SP_TOKEN__";
 const $ = (id) => document.getElementById(id);
 let META = null, S = null, RESULT = null, VIEW = "real";
+let SESSION = null, CUR = 0, RESULTS = {}, BUNDLE = null, TAB = "samples", GROUP_COLUMN = "";
+let FORMATS = {}, ORIGINAL = {};
 
 /* ---------------- Socki ---------------- */
 const socki = $("socki"), flip = $("flip"), sock = $("sock"), say = $("say"), bubble = $("bubble"), more = $("more");
@@ -422,6 +550,9 @@ const TIPS = {
     "Shape keeps only the structure, Marginals makes each column realistic, Joint also keeps relationships between columns. More realism, more to leak.",
     "Keep copies real values (shuffled per column). I'll flag it in the report, so use it for things like gene IDs, not people.",
     "After I make the puppet, flip Real/Puppet at the top to compare, and open the full report for charts.",
+    "Omics files: the samples are what I protect. Set groups to keep condition differences; with few samples, stay at Shape.",
+    "Drop several files at once, or a folder, and I'll link them by their sample names so the puppets still join.",
+    "The menu (top right) changes with what's open: conversions, group helpers, and exporting your settings.",
   ],
   builder: [
     "Values depend on the type: 18-90 for numbers, a, b, c for categories, 2020-01-01..2024-12-31 for dates, PT-00000 for IDs.",
@@ -455,7 +586,9 @@ async function hopOnce(step) {
 }
 // Socki strolls only now and then, a few hops at a time, and stays put while his bubble
 // is showing, so the text never moves while you read it.
-const canWalk = () => state === "idle" && !busy && !errorPose && !document.hidden && bubble.classList.contains("empty");
+const PREFS = (() => { try { return JSON.parse(localStorage.getItem("socki-prefs") || "{}"); } catch { return {}; } })();
+function savePrefs() { try { localStorage.setItem("socki-prefs", JSON.stringify(PREFS)); } catch { /* private window */ } }
+const canWalk = () => !PREFS.still && state === "idle" && !busy && !errorPose && !document.hidden && bubble.classList.contains("empty");
 async function walk() {
   if (REDUCED) return;
   for (;;) {
@@ -536,13 +669,14 @@ setInterval(() => {
   if (busy) {
     // Long wait on Socki's side: a grumble every 10 s, starting after 6 s.
     if (!busyStart) { busyStart = now; lastBusyLine = now; }
-    if (state === "idle" && now - busyStart > 6000 && now - lastBusyLine > 10000) {
+    if (!PREFS.quiet && state === "idle" && now - busyStart > 6000 && now - lastBusyLine > 10000) {
       speak(BUSY_LINES[busyIndex++ % BUSY_LINES.length]);
       lastBusyLine = now;
     }
     return;
   }
   busyStart = 0;
+  if (PREFS.quiet) return;
   // Waiting on you: 15 s for the first line, then 5 s more for each line after it.
   if (state !== "idle" || document.hidden || now - lastActivity < 15000 + idleSpoken * 5000) return;
   const lines = [...IDLE_LINES[viewName()].slice(0, 2), ...SARCASM];
@@ -568,8 +702,15 @@ function show(view) {
   for (const id of ["home", "work", "builder"]) $(id).hidden = id !== view;
   document.querySelector(".brand").hidden = view !== "home";
 }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const fmtNum = (v) => (v === null || v === undefined ? "NA" : Number.isInteger(v) ? v.toLocaleString() : (+v).toPrecision(4));
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+function datasets() { return SESSION ? (SESSION.mode === "bundle" ? SESSION.datasets : [SESSION]) : []; }
+const isOmics = () => !!S && S.kind === "omics";
+const isBundle = () => !!SESSION && SESSION.mode === "bundle";
 
-/* ---------------- upload ---------------- */
+/* ---------------- upload: one file, several files, or a folder ---------------- */
 const drop = $("drop"), veil = $("veil");
 let dragDepth = 0;
 window.addEventListener("dragenter", (e) => { if (!e.dataTransfer.types.includes("Files")) return;
@@ -577,10 +718,42 @@ window.addEventListener("dragenter", (e) => { if (!e.dataTransfer.types.includes
   if (dragDepth === 1) speak("Ooh, data. Let go whenever you're ready."); });
 window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) { veil.hidden = true; drop.classList.remove("over"); } });
 window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; veil.hidden = true; drop.classList.remove("over");
-  const f = e.dataTransfer.files[0]; if (f) upload(f); });
+window.addEventListener("drop", async (e) => {
+  e.preventDefault(); dragDepth = 0; veil.hidden = true; drop.classList.remove("over");
+  const entries = [...e.dataTransfer.items].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const files = entries.length ? await collect(entries) : [...e.dataTransfer.files].map((f) => ({ file: f, path: f.name }));
+  receive(files, !!SESSION && !$("work").hidden && e.shiftKey);
+});
+// Read dropped folders recursively, keeping relative paths (a 10x folder must stay together).
+async function collect(entries) {
+  const out = [];
+  async function walkEntry(entry, prefix) {
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      if (!file.name.startsWith(".")) out.push({ file, path: prefix + file.name });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const child of batch) await walkEntry(child, `${prefix}${entry.name}/`);
+      }
+    }
+  }
+  for (const entry of entries) await walkEntry(entry, "");
+  return out;
+}
 $("browse").onclick = () => $("file").click();
-$("file").onchange = (e) => { if (e.target.files[0]) upload(e.target.files[0]); e.target.value = ""; };
+$("file").onchange = (e) => { receive([...e.target.files].map((f) => ({ file: f, path: f.name })), false); e.target.value = ""; };
+$("addfiles").onclick = () => $("morefiles").click();
+$("morefiles").onchange = (e) => { receive([...e.target.files].map((f) => ({ file: f, path: f.name })), true); e.target.value = ""; };
+
+function receive(files, add) {
+  if (!files.length) return;
+  const folder = files.some((f) => f.path.includes("/"));
+  if (files.length === 1 && !folder && !add) upload(files[0].file);
+  else uploadBundle(files, add);
+}
 
 async function upload(file) {
   speak(`Reading ${file.name}. Just looking, nothing leaves this machine.`);
@@ -588,43 +761,160 @@ async function upload(file) {
   try {
     const info = await api(`/api/upload?name=${encodeURIComponent(file.name)}`, file, true);
     openSession(info);
-    introduce(info);
+    introduce();
   } catch (err) { speak(err.message, { error: true }); }
   finally { document.body.classList.remove("busy"); busy = false; }
 }
 
-function openSession(info) {
-  if (S && S.session !== info.session) api("/api/close", { session: S.session }).catch(() => {});
-  S = info; RESULT = null; VIEW = "real";
-  $("fname").textContent = info.name;
-  const m = info.config.matrix;
-  $("fmeta").textContent = ` · ${info.rows.toLocaleString()} rows × ${info.cols.toLocaleString()} columns`
-    + (m ? ` · omics matrix (${m.model.replace("_", " ")})` : "");
-  const ext = (info.name.match(/\.(csv|tsv|xlsx|parquet)(\.gz)?$/i) || [])[1];
-  $("format").value = ext ? ext.toLowerCase() : "csv";
-  $("rows").value = ""; $("seed").value = info.config.seed;
-  $("result").hidden = true; $("view").hidden = true;
-  setLevel(info.config.fidelity, true);
-  $("colnames").innerHTML = info.preview.columns.map((c) => `<option value="${esc(c)}">`).join("");
+async function uploadBundle(files, add) {
+  document.body.classList.add("busy"); busy = true;
+  const keep = {};  // configs you edited, restored by file name after reopening
+  if (add && SESSION) for (const ds of datasets()) keep[ds.name] = { config: ds.config, format: FORMATS[ds.index] };
+  try {
+    let sid = add && SESSION ? SESSION.session : "new";
+    for (let i = 0; i < files.length; i++) {
+      speak(`Reading ${i + 1} of ${files.length}: ${files[i].path}`, { interrupt: true });
+      const r = await api(`/api/upload?bundle=${sid}&name=${encodeURIComponent(files[i].path)}`, files[i].file, true);
+      sid = r.session;
+    }
+    speak("Opening them together and looking for samples they share…");
+    const info = await api("/api/bundle/open", { session: sid });
+    openSession(info, keep);
+    introduce();
+  } catch (err) { speak(err.message, { error: true }); }
+  finally { document.body.classList.remove("busy"); busy = false; }
+}
+
+/* ---------------- sessions ---------------- */
+function openSession(info, keep = {}) {
+  if (SESSION && SESSION.session !== info.session) api("/api/close", { session: SESSION.session }).catch(() => {});
+  SESSION = info; RESULTS = {}; BUNDLE = null; VIEW = "real"; TAB = "samples"; ORIGINAL = {}; FORMATS = {};
+  for (const ds of datasets()) {
+    ORIGINAL[ds.index] = clone(ds.config);
+    FORMATS[ds.index] = ds.outputs[0][0];
+    if (keep[ds.name]) { ds.config = keep[ds.name].config; if (keep[ds.name].format) FORMATS[ds.index] = keep[ds.name].format; }
+  }
+  if (!isBundle() || !SESSION.links.some((l) => (l.groupCandidates || []).includes(GROUP_COLUMN))) GROUP_COLUMN = "";
+  selected.clear();
+  selectDataset(0);
   show("work");
+}
+
+function selectDataset(i) {
+  CUR = i; S = datasets()[i]; RESULT = RESULTS[i] || null;
+  VIEW = RESULT ? VIEW : "real";
+  selected.clear();
+  render();
+}
+
+function introduce() {
+  if (isBundle()) {
+    const kinds = datasets().map((d) => d.kind);
+    let text = `${plural(datasets().length, "file")}: ${kinds.filter((k) => k === "table").length} table(s) and `
+      + `${kinds.filter((k) => k === "omics").length} omics matri${kinds.filter((k) => k === "omics").length === 1 ? "x" : "ces"}. `;
+    text += SESSION.links.length
+      ? `I linked ${SESSION.links.map((l) => `${datasets()[l.omics].name} to ${datasets()[l.table].name} (${l.matched}/${l.samples} samples)`).join(" and ")}. `
+        + "Linked samples get matching pseudonyms, so the puppets still join. Pick a group column in the link box if you want group differences."
+      : "I didn't find samples they share. If they should link, check that one table lists the sample names.";
+    speak(text);
+    return;
+  }
+  if (isOmics()) {
+    speak(`${S.name}: ${S.formatLabel}, ${plural(S.rows, "sample")} × ${plural(S.cols, "feature")}${S.sparse ? " (sparse)" : ""}. `
+      + "The samples are what I protect; genes and their annotations stay as they are. "
+      + (S.groupCandidates.length ? `Want condition differences? Pick a group, e.g. ${S.groupCandidates[0]}.` : "You can set sample groups above."));
+    for (const note of S.notes) speak(`Also: ${note}.`, { interrupt: false });
+    return;
+  }
+  const c = S.config;
+  const count = (a) => c.columns.filter((x) => x.action === a).length;
+  speak(`${S.name}: ${S.rows.toLocaleString()} rows, ${S.cols} columns. I guessed every column's type: `
+    + `${count("synthesize")} to synthesize, ${count("pseudonymize")} to pseudonymize`
+    + (count("keep") ? `, ${count("keep")} to keep` : "") + ". Change anything in the column headers, then press Make puppet.");
+  for (const note of S.notes || []) speak(`Also: ${note}. I'll write those codes back as-is, so your pipeline sees them.`, { interrupt: false });
+}
+
+/* ---------------- render ---------------- */
+function render() {
+  if (!S) return;
+  // Header
+  $("fname").textContent = isBundle() ? `${datasets().length} linked files` : S.name;
+  $("fmeta").textContent = isBundle() ? ` · editing ${S.name}`
+    : isOmics() ? ` · ${S.formatLabel} · ${plural(S.rows, "sample")} × ${plural(S.cols, "feature")}${S.sparse ? " · sparse" : ""}`
+    : ` · ${S.formatLabel} · ${S.rows.toLocaleString()} rows × ${S.cols.toLocaleString()} columns`;
+  $("find").hidden = isOmics();
+  $("colnames").innerHTML = isOmics() ? "" : S.preview.columns.map((c) => `<option value="${esc(c)}">`).join("");
+  $("generate").textContent = isBundle() ? "Make all puppets" : "Make puppet";
+  // Bundle side panel and links
+  $("files").hidden = !isBundle();
+  if (isBundle()) renderFiles();
+  renderLinks();
+  // Controls
+  $("tablectl").hidden = isOmics();
+  $("omicsctl").hidden = !isOmics();
+  $("seed").value = S.config.seed;
+  $("format").innerHTML = S.outputs.map(([f, label]) => `<option value="${f}" ${f === FORMATS[CUR] ? "selected" : ""}>${esc(label)}</option>`).join("");
+  if (isOmics()) {
+    const m = S.config.matrix;
+    const LABELS = { negative_binomial: "Counts (negative binomial)", normal: "Continuous (normal)", beta: "Fractions 0–1 (beta)" };
+    $("model").innerHTML = (S.models || Object.keys(LABELS)).map((k) => `<option value="${k}" ${k === m.model ? "selected" : ""}>${LABELS[k] || k}</option>`).join("");
+    $("samplesout").value = m.samples_out || "";
+    $("rank").value = m.rank || "";
+    $("keepannot").checked = m.keep_annotations !== false;
+  } else {
+    $("rows").value = S.config.n_rows || "";
+  }
+  setLevel(S.config.fidelity, true);
+  renderGroups();
+  // Result
+  renderResult();
+  // Tabs
+  $("otabs").hidden = !isOmics();
+  if (isOmics()) {
+    const tabs = $("otabs").children;
+    tabs[2].hidden = !S.sampleInfo;
+    if (TAB === "info" && !S.sampleInfo) TAB = "samples";
+    for (const b of tabs) b.classList.toggle("on", b.dataset.t === TAB);
+  }
   renderGrid();
 }
 
-function introduce(info) {
-  const c = info.config, m = c.matrix;
-  const count = (a) => c.columns.filter((x) => x.action === a).length;
-  let text;
-  if (m) {
-    const samples = m.features_axis === "rows" ? info.cols - m.annotation_columns.length : info.rows;
-    text = `This is an omics matrix: ${samples} samples, ${m.model.replace("_", " ")} counts model. I protect the samples, `
-      + `not the genes. ${c.fidelity === "shape" ? "Under 30 samples I start at Shape, the safe level." : "Check the report before going above Marginals."}`;
-  } else {
-    text = `${info.name}: ${info.rows.toLocaleString()} rows, ${info.cols} columns. I guessed every column's type: `
-      + `${count("synthesize")} to synthesize, ${count("pseudonymize")} to pseudonymize`
-      + (count("keep") ? `, ${count("keep")} to keep` : "") + ". Change anything in the column headers, then press Make puppet.";
+function renderFiles() {
+  $("files").innerHTML = datasets().map((d) => {
+    const r = RESULTS[d.index];
+    const size = d.kind === "omics" ? `${d.rows.toLocaleString()} samples × ${d.cols.toLocaleString()}` : `${d.rows.toLocaleString()} rows × ${d.cols}`;
+    return `<button class="fileitem ${d.index === CUR ? "on" : ""}" data-i="${d.index}" title="${esc(d.name)}">
+      ${r ? `<span class="dot ${r.privacy.status}" title="Privacy: ${esc(r.privacy.label)}"></span>` : ""}
+      <span><span class="fname">${esc(d.name)}</span><span class="fsub">${esc(d.formatLabel)} · ${size}</span></span>
+      <span class="kind">${d.kind}</span></button>`;
+  }).join("");
+}
+$("files").addEventListener("click", (e) => { const b = e.target.closest(".fileitem"); if (b) { selectDataset(+b.dataset.i); speakDataset(); } });
+function speakDataset() {
+  speak(isOmics() ? `${S.name}: ${plural(S.rows, "sample")}, ${S.formatLabel}. Settings here apply to this file only.`
+    : `${S.name}: a table with ${S.rows.toLocaleString()} rows. Its columns are below.`);
+}
+
+function renderLinks() {
+  const box = $("links");
+  box.hidden = !isBundle();
+  if (!isBundle()) return;
+  if (!SESSION.links.length) {
+    box.innerHTML = `<span class="hint">No shared samples found between these files. To link them, one table needs a column with the sample names.</span>`;
+    return;
   }
-  speak(text);
-  for (const note of info.notes) speak(`Also: ${note}. I'll write those codes back as-is, so your pipeline sees them.`, { interrupt: false });
+  const candidates = [...new Set(SESSION.links.flatMap((l) => l.groupCandidates))];
+  box.innerHTML = SESSION.links.map((l) => `<div class="row"><span>🔗</span><span><b>${esc(datasets()[l.omics].name)}</b> samples ↔
+      <b>${esc(datasets()[l.table].name)}</b> · ${esc(l.column)}</span><span class="hint">${l.matched}/${l.samples} matched</span></div>`).join("")
+    + `<div class="row"><label class="field">Sample groups for the matrices from
+        <select id="bgroup" class="mini"><option value="">no groups</option>${candidates.map((c) => `<option ${c === GROUP_COLUMN ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+       <span class="hint">Linked samples get matching pseudonyms in every puppet, so joins still work.</span></div>`;
+  $("bgroup").onchange = (e) => {
+    GROUP_COLUMN = e.target.value;
+    speak(GROUP_COLUMN ? `Groups for the matrices come from ${GROUP_COLUMN}. The group column stays with its samples in the metadata puppet, so the files agree.`
+      : "No groups: one model for all samples.");
+    render();
+  };
 }
 
 /* ---------------- fidelity ---------------- */
@@ -632,25 +922,165 @@ const LEVEL_HINTS = {
   table: { shape: "structure only: right types and formats, random values",
            marginals: "each column looks real; no links between columns",
            joint: "also keeps relationships between columns" },
-  matrix: { shape: "real-looking counts; no gene follows the real samples",
-            marginals: "gene-specific values; needs 30+ samples",
-            joint: "plus gene–gene correlation; many samples" },
+  matrix: { shape: "real-looking values; no gene follows the real samples",
+            marginals: "gene-specific values; for 100+ samples",
+            joint: "plus gene–gene correlation; for many samples" },
 };
 const LEVEL_SAY = {
   shape: "Shape: I keep the structure and draw values evenly. Safest, least realistic.",
   marginals: "Marginals: every column looks like the real one, but columns don't know about each other.",
   joint: "Joint: I also keep how columns move together. Most realistic, and I'll measure what that costs in the report.",
 };
+const LEVEL_SAY_OMICS = {
+  shape: "Shape: each gene gets another gene's parameters. Real-looking counts and group differences, but no gene follows your samples. Safe with few samples.",
+  marginals: "Marginals: every gene keeps its own mean and spread. With fewer than about 100 samples that can identify them; I'll measure it.",
+  joint: "Joint: genes also move together through a few factors. Needs many samples; check the report's memorization.",
+};
 function setLevel(level, quiet) {
   if (!S) return;
   S.config.fidelity = level;
   for (const b of $("level").children) b.classList.toggle("on", b.dataset.l === level);
-  $("levelhint").textContent = LEVEL_HINTS[S.config.matrix ? "matrix" : "table"][level];
-  if (!quiet) speak(LEVEL_SAY[level] + (S.config.matrix && level !== "shape" ? " With few samples that can identify them." : ""));
+  $("levelhint").textContent = LEVEL_HINTS[isOmics() ? "matrix" : "table"][level];
+  $("rankfield").hidden = level !== "joint";
+  if (!quiet) { speak((isOmics() ? LEVEL_SAY_OMICS : LEVEL_SAY)[level]); renderGroups(); }
 }
-$("level").onclick = (e) => { const l = e.target.dataset.l; if (l) setLevel(l); };
+$("level").onclick = (e) => { const l = e.target.dataset.l; if (l) { setLevel(l); if (!$("levelpop").hidden) showLevelPop(e.target); } };
 
-/* ---------------- grid ---------------- */
+/* Hovering (or focusing) a level opens a small window that plays how that level makes a puppet. */
+const LEVEL_TAGS = { shape: "safest", marginals: "each column real", joint: "most realistic" };
+let popTimer = null, popScene = null, popFor = null;
+function showLevelPop(btn) {
+  const pop = $("levelpop"), level = btn.dataset.l, omics = isOmics();
+  $("lptitle").textContent = btn.textContent;
+  $("lptag").textContent = LEVEL_TAGS[level];
+  $("lptext").textContent = (omics ? LEVEL_SAY_OMICS : LEVEL_SAY)[level].replace(/^\w+: /, "");
+  $("lpfoot").textContent = omics
+    ? "Example table shown; for your matrix, read the columns as genes and the dots as samples. More in the menu: How the fidelity levels work."
+    : "Made-up example: 36 patients. More in the menu: How the fidelity levels work.";
+  pop.hidden = false;
+  if (popFor !== level || !popScene) { popScene = window.SockLevels ? SockLevels.build($("lpsvg"), level) : null; popFor = level; }
+  // Place under the button (above it if there's no room), caret pointing at the button.
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  const left = Math.min(Math.max(16, r.left + r.width / 2 - w / 2), innerWidth - w - 16);
+  const above = r.bottom + 10 + h > innerHeight - 16 && r.top - 10 - h > 16;
+  pop.classList.toggle("above", above);
+  pop.style.left = `${left}px`;
+  pop.style.top = `${above ? r.top - 10 - h : r.bottom + 10}px`;
+  pop.style.setProperty("--caret", `${r.left + r.width / 2 - left}px`);
+  if (popScene) SockLevels.play(popScene, { stagger: 16, dur: 620 });
+}
+function hideLevelPop() {
+  clearTimeout(popTimer);
+  $("levelpop").hidden = true;
+  if (popScene) SockLevels.reset(popScene);
+}
+for (const btn of $("level").children) {
+  btn.addEventListener("mouseenter", () => { clearTimeout(popTimer); popTimer = setTimeout(() => showLevelPop(btn), 250); });
+  btn.addEventListener("mouseleave", hideLevelPop);
+  btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) showLevelPop(btn); });
+  btn.addEventListener("blur", hideLevelPop);
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideLevelPop(); });
+window.addEventListener("scroll", hideLevelPop, true);
+window.addEventListener("resize", hideLevelPop);
+
+/* ---------------- omics controls ---------------- */
+$("model").onchange = (e) => {
+  S.config.matrix.model = e.target.value;
+  speak({ negative_binomial: "Counts: a negative binomial per gene, with library sizes like yours.",
+          normal: "Continuous values: a normal per gene. Good for log or normalized expression.",
+          beta: "Fractions between 0 and 1, like methylation beta values: modeled on the logit scale, so nothing leaves 0–1." }[e.target.value]);
+};
+$("samplesout").oninput = (e) => { const v = parseInt(e.target.value, 10); S.config.matrix.samples_out = v > 0 ? v : null; };
+$("rank").oninput = (e) => { const v = parseInt(e.target.value, 10); S.config.matrix.rank = v >= 0 ? v : 0; };
+$("keepannot").onchange = (e) => { S.config.matrix.keep_annotations = e.target.checked;
+  speak(e.target.checked ? "Feature annotations (symbols, lengths) stay in the puppet." : "Only the feature IDs go in the puppet."); };
+$("rows").oninput = (e) => { const v = parseInt(e.target.value, 10); S.config.n_rows = v > 0 ? v : null; };
+$("seed").oninput = (e) => { S.config.seed = parseInt(e.target.value, 10) || 0; };
+$("format").onchange = (e) => {
+  FORMATS[CUR] = e.target.value;
+  const label = S.outputs.find(([f]) => f === e.target.value)[1];
+  speak(`I'll save it as ${label}.`);
+};
+
+/* ---------------- groups (omics) ---------------- */
+function groupOf(name) {
+  const m = S.config.matrix;
+  if (m.group_column && S.sampleInfo) {
+    const j = S.samples.findIndex((x) => x.name === name);
+    const col = S.sampleInfo.columns.indexOf(m.group_column);
+    if (j >= 0 && col >= 0 && S.sampleInfo.rows[j]) return String(S.sampleInfo.rows[j][col] ?? "NA");
+    const listed = S.samples.find((x) => x.name === name);
+    return listed ? listed.group : "all";
+  }
+  return (m.groups && m.groups[name]) || "all";
+}
+function linkedHere() { return isBundle() && SESSION.links.some((l) => l.omics === CUR); }
+function renderGroups() {
+  $("groupbar").hidden = !isOmics();
+  if (!isOmics()) return;
+  const m = S.config.matrix;
+  const linked = linkedHere() && GROUP_COLUMN;
+  const opts = [["none", "No groups"]].concat((S.groupCandidates || []).map((c) => [`col:${c}`, `Sample table: ${c}`]),
+    [["names", "From sample names…"], ["custom", "Custom (edit in Samples)"]]);
+  const current = linked ? "linked" : m.group_column ? `col:${m.group_column}` : m._source || (m.groups && Object.keys(m.groups).length ? "custom" : "none");
+  if (linked) opts.unshift(["linked", `Linked metadata: ${GROUP_COLUMN}`]);
+  $("gsource").innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
+  $("gsource").disabled = !!linked;
+  $("gpattern").hidden = current !== "names";
+  if (current === "names") {
+    const sep = $("gsep").value, parts = Math.max(...S.samples.map((x) => x.name.split(sep).length));
+    const old = $("gpart").value;
+    $("gpart").innerHTML = Array.from({ length: Math.min(parts, 8) }, (_, i) => `<option value="${i}">${i + 1}${i ? "" : " (first)"}</option>`).join("");
+    if (old && +old < parts) $("gpart").value = old;
+  }
+  // Chips: samples per group, warning for small groups above shape level
+  const counts = {};
+  for (const smp of S.samples) { const g = linked ? "(from metadata)" : groupOf(smp.name); counts[g] = (counts[g] || 0) + 1; }
+  const levels = Object.entries(counts);
+  $("gchips").innerHTML = levels.length > 1 || !counts.all
+    ? levels.slice(0, 12).map(([g, c]) => `<span class="gchip ${c < 5 && S.config.fidelity !== "shape" ? "small" : ""}" title="${c} samples">${esc(g)} · ${c}</span>`).join("")
+      + (levels.length > 12 ? `<span class="hint">+${levels.length - 12} more</span>` : "")
+    : `<span class="hint">one model for all samples</span>`;
+}
+$("gsource").onchange = (e) => {
+  const m = S.config.matrix, v = e.target.value;
+  delete m._source;
+  if (v === "none") { m.group_column = null; m.groups = {}; speak("No groups: one model for all samples."); }
+  else if (v.startsWith("col:")) { m.group_column = v.slice(4); m.groups = {}; speak(`Groups from the sample table's ${m.group_column}. Each puppet sample keeps its real counterpart's group.`); }
+  else if (v === "names") { m.group_column = null; m._source = "names"; guessPattern(); renderGroups(); applyPattern(); return; }
+  else { m.group_column = null; m._source = "custom"; TAB = "samples"; speak("Type a group next to each sample in the Samples tab."); }
+  render();
+};
+// Pick the split of the sample names that gives a few real groups (each with 2+ samples), if any does.
+function guessPattern() {
+  let best = null;
+  for (const sep of ["_", "-", ".", " "]) {
+    const split = S.samples.map((x) => x.name.split(sep));
+    const parts = Math.min(Math.max(...split.map((b) => b.length)), 8);
+    for (let part = 0; part < parts; part++) {
+      const counts = {};
+      for (const bits of split) { const g = bits[Math.min(part, bits.length - 1)]; counts[g] = (counts[g] || 0) + 1; }
+      const sizes = Object.values(counts);
+      if (sizes.length < 2 || Math.min(...sizes) < 2) continue;
+      if (!best || sizes.length < best.n) best = { sep, part, n: sizes.length };
+    }
+  }
+  if (!best) return;
+  $("gsep").value = best.sep; renderGroups(); $("gpart").value = String(best.part);
+}
+function applyPattern() {
+  const sep = $("gsep").value, part = +($("gpart").value || 0), m = S.config.matrix;
+  m.groups = {};
+  for (const smp of S.samples) { const bits = smp.name.split(sep); m.groups[smp.name] = bits[Math.min(part, bits.length - 1)]; }
+  const n = new Set(Object.values(m.groups)).size;
+  speak(`Part ${part + 1} of each name, split at "${sep === " " ? "space" : sep}": ${plural(n, "group")}.${n > 20 ? " That's a lot; try another part." : ""}`);
+  renderGroups(); if (TAB === "samples") renderGrid();
+}
+$("gsep").onchange = () => { renderGroups(); applyPattern(); };
+$("gpart").onchange = applyPattern;
+
+/* ---------------- grids ---------------- */
 const ACTION_SAY = {
   synthesize: "Synthesize: I draw new values from a model of the column. No real value is copied on purpose.",
   pseudonymize: "Pseudonymize: same format, fake value, e.g. PT-00123 becomes QX-00948. The same ID always gets the same fake, so tables still join.",
@@ -659,8 +1089,6 @@ const ACTION_SAY = {
   drop: "Drop: the column won't be in the puppet at all.",
 };
 const selected = new Set();
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
 function specOf(name) { return S.config.columns.find((c) => c.name === name); }
 // Safest first; keep and drop last.
 const ACTION_ORDER = ["synthesize", "pseudonymize", "generalize", "keep", "drop"];
@@ -670,15 +1098,29 @@ function allowedFor(type) {
 }
 
 function renderGrid() {
-  const grid = $("grid");
-  const matrix = !!S.config.matrix;
-  const data = VIEW === "puppet" && RESULT ? RESULT.preview : S.preview;
+  if (!S) return;
+  if (!isOmics()) return renderColumns(VIEW === "puppet" && RESULT ? RESULT.preview : S.preview, S.stats, VIEW === "puppet" && RESULT, S.rows);
+  if (VIEW === "puppet" && RESULT) return renderMatrix(RESULT.preview, `Puppet: first ${RESULT.preview.rows.length} features of ${plural(RESULT.rows, "sample")}.`);
+  if (TAB === "features") return renderMatrix(S.featurePreview, `First ${S.featurePreview.rows.length} features of ${plural(S.cols, "feature")}; annotation columns are kept as they are.`);
+  if (TAB === "info") {
+    const info = S.sampleInfo;
+    const stats = info.columns.map((_, j) => {
+      const vals = info.rows.map((r) => r[j]);
+      return { missing: vals.filter((v) => v === null).length / Math.max(vals.length, 1), unique: new Set(vals.filter((v) => v !== null)).size };
+    });
+    return renderColumns(info, stats, false, S.rows, " (first rows; statistics from the preview)");
+  }
+  renderSamples();
+}
+
+function renderColumns(data, stats, puppetView, totalRows, noteTail = "") {
   let head = `<thead><tr><th class="rowno">#</th>`;
-  if (VIEW === "puppet" && RESULT) {
+  if (puppetView) {
     head += data.columns.map((c) => `<th><div class="hname"><span title="${esc(c)}">${esc(c)}</span></div></th>`).join("");
   } else {
-    head += S.preview.columns.map((name, j) => {
-      const spec = specOf(name), st = S.stats[j];
+    head += data.columns.map((name, j) => {
+      const spec = specOf(name), st = stats[j] || { missing: 0, unique: 0 };
+      if (!spec) return `<th><div class="hname"><span>${esc(name)}</span></div></th>`;
       const codes = spec.params.missing_values || [];
       const types = (META ? META.types : [spec.type]).map((t) => `<option ${t === spec.type ? "selected" : ""}>${t}</option>`).join("");
       const actions = allowedFor(spec.type).map((a) => `<option ${a === spec.action ? "selected" : ""}>${a}</option>`).join("");
@@ -686,35 +1128,68 @@ function renderGrid() {
         <label class="hname"><input type="checkbox" class="pick" ${selected.has(name) ? "checked" : ""}>
           <span title="${esc(name)}">${esc(name)}</span></label>
         <input class="hrename" placeholder="rename…" value="${esc(spec.rename_to || "")}" aria-label="New name for ${esc(name)}">
-        ${matrix ? "" : `<div class="hrow"><select class="htype" aria-label="Type">${types}</select>
-          <select class="haction" aria-label="Action">${actions}</select></div>`}
+        <div class="hrow"><select class="htype" aria-label="Type">${types}</select>
+          <select class="haction" aria-label="Action">${actions}</select></div>
         <div class="hstat">${(st.missing * 100).toFixed(st.missing && st.missing < 0.01 ? 1 : 0)}% missing · ${st.unique.toLocaleString()} unique</div>
         ${codes.map((c) => `<span class="chip" title="Treated as missing and written back as-is">${esc(c)} = missing<button class="uncode" data-code="${esc(c)}" aria-label="Not a missing code">×</button></span>`).join("")}
       </th>`;
     }).join("");
   }
   head += "</tr></thead>";
-  const actionOf = (name) => (VIEW === "puppet" ? "" : (specOf(name) || {}).action || "");
+  const actionOf = (name) => (puppetView ? "" : (specOf(name) || {}).action || "");
   const body = "<tbody>" + data.rows.map((row, i) => `<tr><td class="rowno">${i + 1}</td>` + row.map((v, j) =>
     v === null ? `<td class="na a-${actionOf(data.columns[j])}">NA</td>` : `<td class="a-${actionOf(data.columns[j])}" title="${esc(v)}">${esc(v)}</td>`).join("") + "</tr>").join("") + "</tbody>";
-  grid.innerHTML = head + body;
-  const total = VIEW === "puppet" && RESULT ? RESULT.rows : S.rows;
-  $("gridnote").textContent = `Showing ${data.rows.length} of ${total.toLocaleString()} rows`
-    + (S.cols > S.shownCols ? ` and ${S.shownCols} of ${S.cols.toLocaleString()} columns` : "")
-    + (VIEW === "puppet" ? " of the puppet." : ". Columns: tick to select, type and action below each name.");
+  $("grid").innerHTML = head + body;
+  const shownCols = data.columns.length;
+  $("gridnote").textContent = `Showing ${data.rows.length} of ${totalRows.toLocaleString()} rows`
+    + (!isOmics() && S.cols > shownCols ? ` and ${shownCols} of ${S.cols.toLocaleString()} columns` : "")
+    + (puppetView ? " of the puppet." : `. Columns: tick to select, type and action below each name.${noteTail}`);
   updateBulk();
 }
 
-$("find").addEventListener("change", (e) => {
-  const name = e.target.value, th = [...document.querySelectorAll("th[data-col]")].find((t) => t.dataset.col === name);
-  if (!th) { if (name) speak(`I can't find a column called ${name} in the preview.`); return; }
-  th.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  th.animate([{ boxShadow: "inset 0 0 0 2px #1e1d1b" }, { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1600 });
-  const spec = specOf(name);
-  speak(`${name}: ${spec.type}, set to ${spec.action}.`);
-  e.target.value = "";
-});
+function renderMatrix(data, note) {
+  const annot = data.annotationCols || 0;
+  const head = `<thead><tr><th class="rowno">#</th>` + data.columns.map((c, j) =>
+    `<th class="${j < annot ? "annot" : ""}" style="min-width:${j < annot ? 140 : 110}px"><div class="hname"><span title="${esc(c)}">${esc(c)}</span></div>`
+    + `<div class="hstat">${j < annot ? "feature annotation" : "sample"}</div></th>`).join("") + "</tr></thead>";
+  const body = "<tbody>" + data.rows.map((row, i) => `<tr><td class="rowno">${i + 1}</td>` + row.map((v, j) =>
+    v === null ? `<td class="na">NA</td>` : `<td class="${j >= annot ? "num" : ""}" title="${esc(v)}">${j >= annot ? fmtNum(v) : esc(v)}</td>`).join("") + "</tr>").join("") + "</tbody>";
+  $("grid").innerHTML = head + body;
+  $("gridnote").textContent = note;
+  $("bulk").hidden = true;
+}
+
+function renderSamples() {
+  const linked = linkedHere() && GROUP_COLUMN;
+  const head = `<thead><tr><th class="rowno">#</th><th style="min-width:260px"><div class="hname"><span>sample</span></div><div class="hstat">pseudonymized in the puppet</div></th>
+    <th style="min-width:180px"><div class="hname"><span>group</span></div><div class="hstat">${linked ? "from the linked metadata" : "type to set a group"}</div></th>
+    <th style="min-width:130px"><div class="hname"><span>library size</span></div><div class="hstat">sum of values</div></th>
+    <th style="min-width:110px"><div class="hname"><span>zeros</span></div><div class="hstat">share of features at 0</div></th></tr></thead>`;
+  const body = "<tbody>" + S.samples.map((smp, i) => `<tr><td class="rowno">${i + 1}</td><td title="${esc(smp.name)}">${esc(smp.name)}</td>
+    <td>${linked ? `<span class="hint">linked</span>` : `<input class="ginput" data-sample="${esc(smp.name)}" value="${esc(groupOf(smp.name) === "all" ? "" : groupOf(smp.name))}" placeholder="all" aria-label="Group of ${esc(smp.name)}">`}</td>
+    <td class="num">${fmtNum(Math.round(smp.lib))}</td><td class="num">${(smp.zeros * 100).toFixed(1)}%</td></tr>`).join("") + "</tbody>";
+  $("grid").innerHTML = head + body;
+  $("gridnote").textContent = `${plural(S.rows, "sample")}${S.samplesListed < S.rows ? ` (first ${S.samplesListed} listed)` : ""}. `
+    + "Each puppet sample stands in for one of these: same group, new name, values drawn from the model.";
+  $("bulk").hidden = true;
+}
+
+$("otabs").onclick = (e) => { const t = e.target.dataset.t; if (!t) return; TAB = t; VIEW = "real";
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === "real");
+  render(); };
+
 $("grid").addEventListener("change", (e) => {
+  if (e.target.classList.contains("ginput")) {
+    const m = S.config.matrix;
+    if (m.group_column) {  // switching to custom: start from the column's groups
+      const base = {}; for (const smp of S.samples) base[smp.name] = groupOf(smp.name);
+      m.groups = base; m.group_column = null;
+    }
+    m._source = "custom";
+    const v = e.target.value.trim();
+    if (v) m.groups[e.target.dataset.sample] = v; else delete m.groups[e.target.dataset.sample];
+    renderGroups(); return;
+  }
   const th = e.target.closest("th[data-col]"); if (!th) return;
   const name = th.dataset.col, spec = specOf(name);
   if (e.target.classList.contains("pick")) {
@@ -745,20 +1220,29 @@ $("grid").addEventListener("click", (e) => {
 function defaultAction(type) {
   return { id: "pseudonymize", gene_id: "keep", empty: "keep" }[type] || "synthesize";
 }
+$("find").addEventListener("change", (e) => {
+  const name = e.target.value, th = [...document.querySelectorAll("th[data-col]")].find((t) => t.dataset.col === name);
+  if (!th) { if (name) speak(`I can't find a column called ${name} in the preview.`); return; }
+  th.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  th.animate([{ boxShadow: "inset 0 0 0 2px #1e1d1b" }, { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1600 });
+  const spec = specOf(name);
+  speak(`${name}: ${spec.type}, set to ${spec.action}.`);
+  e.target.value = "";
+});
 
 /* bulk */
 function updateBulk() {
   const n = selected.size, bulk = $("bulk");
-  bulk.hidden = !n || !!(S && S.config.matrix) || VIEW === "puppet";
-  if (!n) return;
+  bulk.hidden = !n || VIEW === "puppet" || (isOmics() && TAB !== "info");
+  if (bulk.hidden) return;
   $("bulkcount").textContent = `${n} column${n > 1 ? "s" : ""} selected`;
-  const types = [...selected].map((c) => specOf(c).type);
+  const types = [...selected].map((c) => specOf(c)).filter(Boolean).map((s) => s.type);
   const common = ACTION_ORDER.filter((a) => types.every((t) => allowedFor(t).includes(a)));
   $("bulkaction").innerHTML = common.map((a) => `<option>${a}</option>`).join("");
 }
 $("bulkapply").onclick = () => {
   const action = $("bulkaction").value;
-  for (const c of selected) specOf(c).action = action;
+  for (const c of selected) { const sp = specOf(c); if (sp) sp.action = action; }
   speak(`${selected.size} columns set to ${action}. ${ACTION_SAY[action].split(": ")[1]}`);
   renderGrid();
 };
@@ -768,49 +1252,135 @@ $("bulkclear").onclick = () => { selected.clear(); renderGrid(); };
 $("view").onclick = (e) => { const v = e.target.dataset.v; if (!v) return; VIEW = v;
   for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === v); renderGrid(); };
 
-$("newfile").onclick = () => { if (S) api("/api/close", { session: S.session }).catch(() => {});
-  S = null; RESULT = null; selected.clear(); show("home"); speak("Ready for the next one."); };
+$("newfile").onclick = () => { if (SESSION) api("/api/close", { session: SESSION.session }).catch(() => {});
+  SESSION = null; S = null; RESULT = null; RESULTS = {}; BUNDLE = null; selected.clear(); show("home"); speak("Ready for the next one."); };
 
-/* ---------------- generate ---------------- */
+/* ---------------- make ---------------- */
+function cleanConfig(config) {
+  const c = clone(config);
+  if (c.matrix) delete c.matrix._source;
+  return c;
+}
 $("generate").onclick = async () => {
   if (!S) return;
   const btn = $("generate"); btn.disabled = true; busy = true;
-  const rows = parseInt($("rows").value, 10);
-  S.config.n_rows = Number.isFinite(rows) && rows > 0 ? rows : null;
-  S.config.seed = parseInt($("seed").value, 10) || 0;
-  speak(`Knitting your puppet at ${S.config.fidelity} level, then testing what it gives away. Big tables take a little while.`);
   try {
-    RESULT = await api("/api/generate", { session: S.session, config: S.config, format: $("format").value });
-    showResult();
+    if (isBundle()) {
+      speak(`Knitting ${plural(datasets().length, "puppet")}, linked to each other, then testing each one. Bigger files take a while.`);
+      const configs = {}, formats = {};
+      for (const d of datasets()) { configs[d.index] = cleanConfig(d.config); formats[d.index] = FORMATS[d.index]; }
+      BUNDLE = await api("/api/bundle/generate", { session: SESSION.session, configs, formats, groupColumn: GROUP_COLUMN });
+      for (const r of BUNDLE.results) RESULTS[r.index] = r;
+      RESULT = RESULTS[CUR]; VIEW = "puppet";
+      render(); announceBundle();
+    } else {
+      speak(`Knitting your puppet at ${S.config.fidelity} level, then testing what it gives away. Big files take a little while.`);
+      RESULT = RESULTS[CUR] = await api("/api/generate", { session: SESSION.session, index: CUR, config: cleanConfig(S.config), format: FORMATS[CUR] });
+      VIEW = "puppet";
+      render(); announce(RESULT);
+    }
   } catch (err) { speak(err.message, { error: true }); }
   finally { btn.disabled = false; busy = false; }
 };
 
-function showResult() {
-  const r = RESULT, p = r.privacy;
-  $("result").hidden = false; $("view").hidden = false;
+function renderResult() {
+  const r = RESULT;
+  const created = SESSION && SESSION.created;
+  $("result").hidden = !r && !created;
+  $("view").hidden = !r;
+  $("downloadall").hidden = !BUNDLE;
+  if (BUNDLE) { $("downloadall").href = BUNDLE.download; $("downloadall").setAttribute("download", BUNDLE.downloadName); }
+  if (created && !r) {
+    $("vdot").className = "dot good"; $("vlabel").textContent = "Made-up table"; $("vfid").textContent = "No real data was used.";
+    $("download").href = SESSION.download; $("download").setAttribute("download", SESSION.downloadName);
+    $("download").textContent = "Download table"; $("report").hidden = true; $("checks").innerHTML = "";
+    document.querySelector("#result details").hidden = true;
+    return;
+  }
+  if (!r) return;
+  const p = r.privacy;
   $("vdot").className = `dot ${p.status}`;
   $("vlabel").textContent = `Privacy: ${p.label}`;
   $("vfid").textContent = r.fidelity;
   $("download").href = r.download; $("download").setAttribute("download", r.downloadName);
-  $("download").textContent = "Download puppet"; $("report").hidden = false;
+  $("download").textContent = isBundle() ? "Download this puppet" : "Download puppet";
+  $("report").hidden = false; $("report").href = r.report;
   document.querySelector("#result details").hidden = false;
-  $("report").href = r.report;
-  const sym = { good: "✓", warning: "!", critical: "✕", info: "i" };
   $("checks").innerHTML = p.checks.map((c) => `<li><span class="dot ${c.status}" style="margin-top:5px"></span>
     <span><b>${esc(c.name)}.</b> ${esc(c.detail)}</span></li>`).join("");
-  VIEW = "puppet"; for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === "puppet");
-  renderGrid();
+  for (const b of $("view").children) b.classList.toggle("on", b.dataset.v === VIEW);
+}
+
+function announce(r) {
+  const p = r.privacy;
   const worst = p.checks.find((c) => c.status === "critical") || p.checks.find((c) => c.status === "warning");
   if (p.status === "critical") {
     speak(`Careful: ${worst.name.toLowerCase()}. ${worst.detail} Change that before sharing.`, { error: true });
   } else if (p.status === "warning") {
     speak(`Done in ${r.seconds} s, with one thing to look at: ${worst.name.toLowerCase()}. ${worst.detail}`);
   } else {
-    speak(`Done in ${r.seconds} s. Low risk: my puppet is no closer to your real rows than to strangers. ${r.fidelity} Download it when you're ready.`);
+    speak(`Done in ${r.seconds} s. Low risk: my puppet is no closer to your real ${isOmics() ? "samples" : "rows"} than to strangers. ${r.fidelity} Download it when you're ready.`);
   }
   for (const w of r.warnings.slice(0, 2)) speak(`Note: ${w}`, { interrupt: false });
 }
+function announceBundle() {
+  const rs = BUNDLE.results;
+  const bad = rs.filter((r) => r.privacy.status !== "good");
+  speak(`Done in ${BUNDLE.seconds} s: ${plural(rs.length, "puppet")}${bad.length ? `, ${bad.length} to review (marked in the list)` : ", all low risk"}. `
+    + "Download them all as one zip, or click a file to see its own result.", bad.some((r) => r.privacy.status === "critical") ? { error: true } : {});
+}
+
+/* ---------------- conversions, settings ---------------- */
+async function convert(to, axis) {
+  try {
+    const keep = {};
+    for (const d of datasets()) if (d.index !== CUR) keep[d.name] = { config: d.config, format: FORMATS[d.index] };
+    const at = CUR;
+    const info = await api("/api/convert", { session: SESSION.session, index: CUR, to, axis });
+    openSession(info, keep);
+    selectDataset(Math.min(at, datasets().length - 1));
+    speak(to === "table" ? "Now it's a plain table: every column gets its own type and action."
+      : `Now it's an omics matrix with ${axis === "rows" ? "features in rows and samples in columns" : "samples in rows and features in columns"}.`);
+  } catch (err) { speak(err.message, { error: true }); }
+}
+function exportSettings() {
+  const payload = isBundle()
+    ? { sockpuppet: META && META.version, bundle: true, groupColumn: GROUP_COLUMN,
+        datasets: datasets().map((d) => ({ name: d.name, format: FORMATS[d.index], config: cleanConfig(d.config) })) }
+    : { sockpuppet: META && META.version, name: S.name, format: FORMATS[CUR], config: cleanConfig(S.config) };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(isBundle() ? "bundle" : S.name.split(".")[0]) || "settings"}.puppet.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  speak("Settings saved as a JSON file. Import them later, or use them with sockpuppet make -c.");
+}
+$("importfile").onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = "";
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const apply = (ds, item) => {
+      const cfg = item.config || item;
+      if (!!cfg.matrix !== (ds.kind === "omics")) throw new Error(`those settings are for ${cfg.matrix ? "an omics matrix" : "a table"}, and ${ds.name} isn't one`);
+      if (ds.kind === "table") {
+        const names = new Set(ds.config.columns.map((c) => c.name));
+        const missing = cfg.columns.filter((c) => !names.has(c.name)).map((c) => c.name);
+        if (missing.length) throw new Error(`the settings mention columns ${ds.name} doesn't have: ${missing.slice(0, 3).join(", ")}`);
+      }
+      ds.config = cfg;
+      if (item.format && ds.outputs.some(([f]) => f === item.format)) FORMATS[ds.index] = item.format;
+    };
+    if (data.bundle) {
+      let n = 0;
+      for (const item of data.datasets) { const ds = datasets().find((d) => d.name === item.name); if (ds) { apply(ds, item); n++; } }
+      GROUP_COLUMN = data.groupColumn || "";
+      speak(`Loaded settings for ${plural(n, "file")}.`);
+    } else { apply(S, data); speak(`Loaded the settings into ${S.name}.`); }
+    S = datasets()[CUR]; render();
+  } catch (err) { speak(`I couldn't use that file: ${err.message}`, { error: true }); }
+};
 
 /* ---------------- builder ---------------- */
 let builderCols = [];
@@ -838,7 +1408,7 @@ $("create").onclick = () => {
   renderBuilder(); show("builder");
   speak("Describe each column and I'll invent the rows. Values depend on the type; the grey hint shows an example.");
 };
-$("bback").onclick = () => { show(S ? "work" : "home"); };
+$("bback").onclick = () => { show(SESSION ? "work" : "home"); };
 $("badd").onclick = () => { builderCols.push({ name: `column_${builderCols.length + 1}`, type: "integer", spec: "", missing: 0 }); renderBuilder(); };
 $("preset").onclick = () => {
   builderCols = [
@@ -859,21 +1429,106 @@ $("bmake").onclick = async () => {
     const info = await api("/api/create", { name: $("bname").value, rows: parseInt($("brows").value, 10) || 100,
       format: $("bformat").value, columns: builderCols.map((c) => ({ ...c, missing: (c.missing || 0) / 100 })) });
     openSession(info);
-    RESULT = null;
-    $("result").hidden = false; $("view").hidden = true;
-    $("vdot").className = "dot good"; $("vlabel").textContent = "Made-up table";
-    $("vfid").textContent = "No real data was used.";
-    $("download").href = info.download; $("download").setAttribute("download", info.downloadName);
-    $("download").textContent = "Download table"; $("report").hidden = true; $("checks").innerHTML = "";
-    document.querySelector("#result details").hidden = true;
     speak(`Made ${info.rows.toLocaleString()} rows from scratch. Download it, or treat it like a real table and make a puppet of it.`);
   } catch (err) { speak(err.message, { error: true }); }
   finally { btn.disabled = false; }
 };
 
+/* ---------------- menu ---------------- */
+const menu = $("menu"), menubtn = $("menubtn");
+function contextItems() {
+  if (!S || $("work").hidden) return [];
+  const items = [];
+  if (isBundle()) items.push(["bundle", null], ["addfiles", "Add files to this bundle"], ["removefile", `Remove ${S.name}`]);
+  if (isOmics()) {
+    items.push(["omics", null]);
+    if (!(linkedHere() && GROUP_COLUMN)) items.push(["groupnames", "Groups from sample names…"], ["cleargroups", "Clear groups"]);
+    items.push(["astable", "Treat as a plain table"]);
+  } else {
+    items.push(["table", null], ["reset", "Reset columns to my suggestions"], ["asomics-rows", "Treat as omics: features in rows"],
+      ["asomics-cols", "Treat as omics: samples in rows"]);
+    if (!isBundle()) items.push(["addfiles", "Add files and link them"]);
+  }
+  items.push(["export", "Export settings"], ["import", "Import settings…"]);
+  return items;
+}
+function openMenu(open) {
+  menu.hidden = !open;
+  menubtn.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  const labels = { table: "Table", omics: "Omics matrix", bundle: "Linked files" };
+  $("menuctx").innerHTML = contextItems().map(([k, label]) => label === null
+    ? `<div class="sep" role="separator"></div><div class="ctxlabel">${labels[k]}</div>`
+    : `<button role="menuitem" data-m="${k}">${esc(label)}</button>`).join("");
+  menu.querySelector('[data-m="report"]').disabled = !RESULT;
+  menu.querySelector('[data-m="download"]').disabled = !RESULT && !(SESSION && SESSION.created);
+  menu.querySelector('[data-m="download"]').firstChild.textContent = BUNDLE ? "Download all puppets" : RESULT || !(SESSION && SESSION.created) ? "Download puppet" : "Download table";
+  for (const key of ["quiet", "still"]) {
+    const item = menu.querySelector(`[data-m="${key}"]`);
+    item.setAttribute("aria-checked", String(!!PREFS[key]));
+    item.querySelector(".check").textContent = PREFS[key] ? "✓" : "";
+  }
+  menu.querySelector("button:not(:disabled)").focus();
+}
+menubtn.onclick = (e) => { e.stopPropagation(); openMenu(menu.hidden); };
+document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) openMenu(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !menu.hidden) { openMenu(false); menubtn.focus(); }
+  if (!menu.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    const items = [...menu.querySelectorAll("button:not(:disabled)")];
+    const i = items.indexOf(document.activeElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+  }
+});
+menu.addEventListener("click", async (e) => {
+  const item = e.target.closest("button[data-m]");
+  if (!item || item.disabled) return;
+  const m = item.dataset.m;
+  if (m !== "quiet" && m !== "still") openMenu(false);
+  if (m === "new") { SESSION ? $("newfile").click() : (show("home"), speak("Ready when you are.")); }
+  if (m === "create") $("create").click();
+  if (m === "report" && RESULT) window.open(RESULT.report, "_blank", "noopener");
+  if (m === "download") (BUNDLE ? $("downloadall") : $("download")).click();
+  if (m === "addfiles") $("morefiles").click();
+  if (m === "removefile") {
+    try {
+      const keep = {};
+      for (const d of datasets()) if (d.index !== CUR) keep[d.name] = { config: d.config, format: FORMATS[d.index] };
+      const name = S.name;
+      openSession(await api("/api/remove", { session: SESSION.session, index: CUR }), keep);
+      speak(`Removed ${name} from the bundle.`);
+    } catch (err) { speak(err.message, { error: true }); }
+  }
+  if (m === "groupnames") { TAB = "samples"; $("gsource").value = "names"; $("gsource").dispatchEvent(new Event("change")); }
+  if (m === "cleargroups") { $("gsource").value = "none"; $("gsource").dispatchEvent(new Event("change")); render(); }
+  if (m === "astable") convert("table");
+  if (m === "asomics-rows") convert("omics", "rows");
+  if (m === "asomics-cols") convert("omics", "columns");
+  if (m === "reset") { S.config = clone(ORIGINAL[CUR]); selected.clear(); render(); speak("Back to my original suggestions for every column."); }
+  if (m === "export") exportSettings();
+  if (m === "import") $("importfile").click();
+  if (m === "quiet" || m === "still") {
+    PREFS[m] = !PREFS[m]; savePrefs(); openMenu(true);
+    if (m === "quiet") speak(PREFS.quiet ? "Fine. I'll only talk when you do something. Not that I mind." : "I'm back to my chatty self.");
+    if (m === "still") speak(PREFS.still ? "Staying right here. Like a statue. A sock statue." : "Free to roam again. Gently.");
+  }
+  if (m === "files") speak(`Keys, run settings, mappings and reports go to ${META ? META.home : "~/.sockpuppet"}, readable only by you. `
+    + "Files you drop here live in a temporary folder that's deleted when you quit. Downloads go wherever your browser saves them.");
+  if (m === "keys") speak("Enter: let me continue talking. Esc: close this menu. Arrow keys move through the menu. Tab moves between controls, and Space ticks a column. Hold Shift while dropping to add files to what's open.");
+  if (m === "levels") window.open("/levels", "_blank", "noopener");
+  if (m === "about") speak(`Sock Puppet ${META ? META.version : ""}, MIT licensed. I make stand-ins with the same shape as your tables and omics files and fake contents, `
+    + "and I measure what they could give away. Everything runs on this computer.");
+  if (m === "quit") {
+    speak("Bye! Unplugging myself.");
+    try { await api("/api/quit", {}); } catch { /* already gone */ }
+    setTimeout(() => { $("stopped").hidden = false; }, 1200);
+  }
+});
+
 /* ---------------- start ---------------- */
 show("home");
-setTimeout(() => speak("Hi, I'm Socki. Drop a table up there and I'll make a puppet of it: same shape, fake contents. Nothing leaves this computer."), 500);
+setTimeout(() => speak("Hi, I'm Socki. Drop a table or an omics file up there (or several, to link them) and I'll make a puppet: same shape, fake contents. Nothing leaves this computer."), 500);
 </script>
 </body>
 </html>

@@ -41,10 +41,25 @@ Keys and run records go to `betatest/.home/` (git-ignored).
 
 | 18 | pima | Missing-value codes had to be declared by hand. | Zero and sentinel codes are detected (`detect_missing_codes`): all five Pima columns found, none flagged in the other four datasets (GSE60450's genuine zero counts included). |
 | 19 | gse60450 | Genes were treated as records, and the per-gene empirical distributions remembered samples. | Omics engine: negative binomial per gene, samples as records, report measured on samples (see below). |
-| 20 | gse60450 | With groups of 2 replicates, group means *are* the samples: memorization 1.00 (Homer et al. 2008). Adding noise or coarsening the effects didn't help. | `shape` level shuffles gene parameters across genes: with the six groups, memorization 0.28 and sample–sample correlation 0.47 (real 0.47). Default under 30 samples; `make` warns about small groups at higher levels. |
+| 20 | gse60450 | With groups of 2 replicates, group means *are* the samples: memorization 1.00 (Homer et al. 2008). Adding noise or coarsening the effects didn't help. | `shape` level shuffles gene parameters across genes: with the six groups, memorization 0.28 and sample–sample correlation 0.47 (real 0.47). Default under 100 samples (was 30; see 22); `make` warns about small groups at higher levels. |
 | 21 | report | A random split can put a whole group in train, which looks like memorization. With 12 samples, 10 splits were too few (results swung 0.50–0.88). | Splits are stratified by group; up to 30 splits for small matrices; under 20 samples the report says the test has little power. |
 
-Each fix has a regression test in `tests/` (68 tests).
+| 22 | formats/gse1297 | 31 microarray samples at `marginals`: 0.68 memorization, flagged critical. | Shape default raised to under 100 samples. Later (24) the per-split shares turned out to swing 0–1, so 0.68 is not distinguishable from chance either way; it is now reported as "review". |
+| 23 | formats/gse60450 | The GEO sample sheet's contact name, e-mail and phone were typed categorical and would have been copied into the puppet. A phone pattern also matched dates like 24.04.2021. | PII-named columns, e-mail and phone values are typed `id` (pseudonymized); phone detection runs after date detection. |
+| 24 | report | 12 i.i.d. samples at `shape` came out "high risk" for one seed in four (63%). The 30 splits reuse the same samples, but the standard error treated them as independent. | The standard error counts at most n/4 splits; a share over 60% that small data can't confirm is "review", with an explanation. |
+| 25 | formats/gse60450 | Counts named `MCL1-LA_BC2CTUACXX…`, metadata saying `Sample name: MCL1-LA`: no link found; once linked, `description` was scrambled as free text and no longer joined. | Prefix and "key: value" matching; every column repeating the key gets the same pseudonym of the key. |
+| 26 | formats/pbmc3k | Sparse single cell (2,700 cells × 32,738 genes): 32–50 s. | Gamma–Poisson draws at rank 0, genes with zero mean skipped, chunked sampling: about 11 s, output stays sparse. |
+
+Each fix has a regression test in `tests/` (104 tests).
+
+## Formats (`formats/`)
+
+Real public files run through the omics readers and writers: `pbmc3k_mtx`
+(10x PBMC 3k, v1 Matrix Market tarball), `pbmc1k_h5` (10x PBMC 1k, v3 HDF5),
+`gse1297_series` (GEO microarray series matrix, 31 samples × 22,283 probes,
+normal model) and `gse60450_series` (metadata-only series matrix, opened as a
+table and linked to the GSE60450 counts as a bundle: 12/12 samples matched,
+joins verified on the puppets). Each folder holds `data/` and the puppet.
 
 ## Final results
 
@@ -60,9 +75,10 @@ Each fix has a regression test in `tests/` (68 tests).
 
 - **Gene identity vs privacy in small studies.** At `shape` a gene's values
   don't follow the real samples, so a pipeline can't recover known biology for
-  a specific gene from the puppet. That is the price of safety under ~30
+  a specific gene from the puppet. That is the price of safety under ~100
   samples; above that, `marginals` may pass the report.
 - **Tiny tables at joint fidelity** (a few hundred rows) memorize slightly
   (heart failure: 0.57–0.58). Marginals is the safer default there.
+- Loom output is tested only against our own reader: loompy doesn't build here.
 - `Sample Number` in penguins (a per-study sequence number) is typed as an ID
   and pseudonymized. That is safe but arguably more than needed.

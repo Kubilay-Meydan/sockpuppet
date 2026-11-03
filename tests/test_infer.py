@@ -103,3 +103,12 @@ def test_detects_zero_and_sentinel_missing_codes():
     glucose = col([str(v) for v in np.where(rng.random(500) < 0.01, 0, rng.integers(44, 200, 500))], "column_2")
     spec = infer_column(glucose)
     assert spec.type == "integer" and spec.params["missing_values"] == ["0"]
+
+
+def test_personal_details_are_pseudonymized_even_when_constant():
+    """GEO metadata repeats the submitter's name, email and phone on every row."""
+    assert infer_column(col(["Jane Smith"] * 12, "contact_name")).type == "id"
+    assert infer_column(col(["jane@uni.org"] * 6 + ["bob@lab.ch"] * 6, "who")).type == "id"
+    assert infer_column(col(["+41 61 555 01 23"] * 12, "tel")).type == "id"
+    assert infer_column(col(["24.04.2021", "13.05.2022"] * 6, "visit_date")).type == "date"
+    assert infer_column(col(["4051"] * 12, "contact_zip")).type == "id"

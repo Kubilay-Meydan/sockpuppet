@@ -36,6 +36,12 @@ ID_HINTS = {
     "sample", "record",
 }
 GENE_HINTS = {"gene", "genes", "symbol", "ensembl", "hgnc", "entrez", "geneid"}
+# Personal details: always pseudonymized, even when one value repeats on every row
+# (a GEO submitter's name and email would otherwise be copied as a "category").
+PII_HINTS = {"email", "mail", "phone", "fax", "address", "contact", "surname", "firstname", "lastname",
+             "fullname", "telephone", "mobile", "street", "zip", "postal", "postcode"}
+EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$"
+PHONE_RE = r"^\+?[\d\s().\-]{7,}$"
 
 
 def name_tokens(name: str) -> set[str]:
@@ -165,6 +171,9 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
         n, uniq = n_obs[j], nunique[j] / max(n_obs[j], 1)
         id_hint = bool(name_tokens(name) & ID_HINTS)
         gene_hint = bool(name_tokens(name) & GENE_HINTS)
+        if name_tokens(name) & PII_HINTS:  # postal codes, phone numbers stored as numbers
+            specs.append(_spec(name, "id"))
+            continue
         if not integral[j]:
             specs.append(_spec(name, "continuous", decimals=int(decimals[j])))
         elif gene_hint and uniq >= 0.9:  # numeric gene identifiers (Entrez)
@@ -236,6 +245,8 @@ def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
     vals = s.dropna().astype(STRING)
     nunique = vals.nunique()
     uniq = nunique / n
+    if tokens & PII_HINTS or vals.str.match(EMAIL_RE).mean() >= 0.8:
+        return _spec(name, "id")
 
     if vals.str.match(ENSEMBL_RE).mean() >= 0.9:
         return _spec(name, "gene_id")
@@ -245,6 +256,8 @@ def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
     date_format = detect_date_format(vals)
     if date_format:
         return _spec(name, "date", date_format=date_format)
+    if vals.str.match(PHONE_RE).mean() >= 0.8 and vals.str.count(r"\d").mean() >= 7:  # after dates: 24.04.2021 isn't a phone
+        return _spec(name, "id")
 
     mean_words = vals.str.split().str.len().mean()
     mean_len = vals.str.len().mean()
@@ -266,9 +279,13 @@ def detect_layout(df: pd.DataFrame, specs: list[ColumnSpec]) -> dict:
     Returns {"kind": "table"} or {"kind": "matrix", "features_axis": "rows"|"columns",
     "reason": ...}. "features_axis": "rows" means e.g. genes x samples.
     """
+    rest = specs[1:]
+    # Gene IDs in the first column and only numbers after it: a matrix even with a few samples.
+    if len(rest) >= 3 and specs[0].type == "gene_id" and all(s.type in NUMERIC_TYPES or s.type == "categorical" for s in rest) \
+            and np.mean([s.type in NUMERIC_TYPES for s in rest]) >= 0.6:
+        return {"kind": "matrix", "features_axis": "rows", "reason": "first column holds gene identifiers"}
     if len(specs) < 10:
         return {"kind": "table"}
-    rest = specs[1:]
     # Gene-shaped headers decide first: lowly expressed genes (counts 0-4) look
     # categorical, so a numeric-share rule alone would miss samples x genes files.
     header = pd.Series([s.name for s in specs], dtype=str)

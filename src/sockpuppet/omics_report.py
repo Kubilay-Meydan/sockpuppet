@@ -59,9 +59,16 @@ def matrix_holdout(mat: Matrix, config: PuppetConfig, rng: np.random.Generator) 
         d_ho, _ = nearest(z(synth), z(ho))
         shares.append(float((d_tr < d_ho).mean() + 0.5 * (d_tr == d_ho).mean()))
     share = float(np.mean(shares))
-    status = _excess_status(share - 0.5, _se(shares, math.sqrt(0.25 / (n // 2))), 0.05, 0.10)
+    # The splits reuse the same few samples, so they are far from independent: count at
+    # most n/4 of them when turning their spread into a standard error (12 samples: 3).
+    effective = max(1, min(len(shares), n // 4))
+    se = _se(shares, math.sqrt(0.25 / (n // 2))) * math.sqrt(len(shares) / effective)
+    status = _excess_status(share - 0.5, se, 0.05, 0.10)
+    unclear = status == "good" and share - 0.5 > 0.10  # high, but too few samples to tell from chance
+    if unclear:
+        status = "warning"
     return {"samples": n, "splits": splits, "genes_compared": int(len(genes)),
-            "memorization": {"closer_to_train_share": share, "per_split": shares, "status": status}}
+            "memorization": {"closer_to_train_share": share, "per_split": shares, "status": status, "unclear": unclear}}
 
 
 def _stratified_halves(groups: np.ndarray, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -152,9 +159,50 @@ def matrix_fidelity(real: Matrix, puppet: Matrix, counts: bool, rng: np.random.G
 
 
 def build_matrix_report(real_df, puppet_df, config: PuppetConfig, secret_key: bytes) -> dict:
+    real, puppet = extract(real_df, config), extract(puppet_df, config, puppet=True)
+    return report_from_matrices(real, puppet, config)
+
+
+MAX_REPORT_CELLS = 3000
+MAX_REPORT_GENES = 5000
+
+
+def _report_matrix(data, groups: np.ndarray, rng: np.random.Generator, genes=None, cells=None) -> tuple[Matrix, np.ndarray, np.ndarray]:
+    """An OmicsData as a dense Matrix for the report, subsampled for big single-cell data."""
+    n, k = data.shape
+    if cells is None:
+        cells = np.sort(rng.choice(n, MAX_REPORT_CELLS, replace=False)) if n > MAX_REPORT_CELLS else np.arange(n)
+    if genes is None:
+        if k > MAX_REPORT_GENES:
+            x = data.values[cells]
+            mean = np.asarray(x.mean(axis=0)).ravel()
+            sq = np.asarray((x.multiply(x) if hasattr(x, "multiply") else x ** 2).mean(axis=0)).ravel()
+            genes = np.sort(np.argsort(sq - mean ** 2)[::-1][:MAX_REPORT_GENES])
+        else:
+            genes = np.arange(k)
+    sub = data.values[cells][:, genes]
+    values = sub.toarray() if hasattr(sub, "toarray") else np.asarray(sub, dtype=float)
+    names = [data.samples[i] for i in cells]
+    return Matrix(values, names, groups[cells], [str(g) for g in genes]), genes, cells
+
+
+def build_omics_report(real_data, puppet_data, real_groups: np.ndarray, slots: np.ndarray, config) -> dict:
+    """Report for a format-native omics puppet (omics.make_omics_puppet)."""
+    rng = np.random.default_rng([config.seed, 7])
+    real, genes, _ = _report_matrix(real_data, real_groups, rng)
+    puppet, _, _ = _report_matrix(puppet_data, np.asarray(slots, dtype=object), rng, genes=genes)
+    report = report_from_matrices(real, puppet, config)
+    report["genes"] = int(real_data.shape[1])
+    report["rows_real"], report["rows_puppet"] = len(real_data.samples), len(puppet_data.samples)
+    if real_data.shape[0] > MAX_REPORT_CELLS or real_data.shape[1] > MAX_REPORT_GENES:
+        report["subsampled"] = {"cells": int(min(real_data.shape[0], MAX_REPORT_CELLS)),
+                                "genes": int(min(real_data.shape[1], MAX_REPORT_GENES))}
+    return report
+
+
+def report_from_matrices(real: Matrix, puppet: Matrix, config) -> dict:
     rng = np.random.default_rng([config.seed, 7])
     m = config.matrix
-    real, puppet = extract(real_df, config), extract(puppet_df, config, puppet=True)
     evaluation = matrix_holdout(real, config, rng)
     checks = []
     if "skipped" in evaluation:
@@ -166,7 +214,9 @@ def build_matrix_report(real_df, puppet_df, config: PuppetConfig, secret_key: by
                                  f"the model was fitted on than to held-out samples (50% = no memorization; "
                                  f"{evaluation['splits']} random splits of {evaluation['samples']} samples, "
                                  f"{evaluation['genes_compared']} most variable genes)."
-                                 + (" With under 20 samples this test has little power: treat it as indicative."
+                                 + (" That is high, but with this few samples the splits vary too much to tell it "
+                                    "from chance; Shape level is the safe choice." if mem.get("unclear") else
+                                    " With under 20 samples this test has little power: treat it as indicative."
                                     if evaluation["samples"] < 20 else "")})
     checks.append({"name": "Sample names pseudonymized", "status": "info",
                    "detail": "Puppet sample k keeps real sample k's group and a pseudonym of its name, so it joins "

@@ -35,7 +35,7 @@ class PuppetResult:
 
 
 def default_config(df: pd.DataFrame, fidelity: str = "marginals", seed: int = 0) -> tuple[PuppetConfig, dict]:
-    from .omics import plan_matrix
+    from .omics import SHAPE_BELOW, plan_matrix
 
     specs, layout = infer_table(df, seed=seed)
     matrix = plan_matrix(df, specs, layout)
@@ -44,7 +44,7 @@ def default_config(df: pd.DataFrame, fidelity: str = "marginals", seed: int = 0)
             if spec.name in matrix["annotation_columns"] and layout["features_axis"] == "rows":
                 spec.action = "keep"
         n_samples = len(specs) - len(matrix["annotation_columns"]) if layout["features_axis"] == "rows" else len(df)
-        if n_samples < 30 and fidelity == "marginals":
+        if n_samples < SHAPE_BELOW and fidelity == "marginals":
             # With few samples, gene-specific parameters identify them (see omics.py).
             fidelity = "shape"
     return PuppetConfig(columns=specs, fidelity=fidelity, seed=seed, matrix=matrix), layout

@@ -31,9 +31,16 @@ _SIP_C = (0x736F6D6570736575, 0x646F72616E646F6D, 0x6C7967656E657261, 0x74656462
 _M64 = (1 << 64) - 1
 
 # Character classes: 0 literal, 1 uppercase, 2 lowercase, 3 first nonzero digit of
-# a run, 4 any digit after that.
-_RADIX = np.array([1, 26, 26, 9, 10], dtype=np.uint64)
-_OFFSET = np.array([0, 65, 97, 49, 48], dtype=np.int64)
+# a run, 4 any digit after that, 5 DNA base (A/C/G/T in barcode-like values).
+_RADIX = np.array([1, 26, 26, 9, 10, 4], dtype=np.uint64)
+# Alphabet of each character class (class 0 = literal, kept as is).
+_ALPHABETS = [None, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "123456789", "0123456789", "ACGT"]
+_TO_DIGIT = np.zeros((len(_ALPHABETS), 128), dtype=np.int64)    # [class, codepoint] -> digit
+_FROM_DIGIT = np.zeros((len(_ALPHABETS), 26), dtype=np.int64)   # [class, digit] -> codepoint
+for _c, _alpha in enumerate(_ALPHABETS):
+    for _i, _ch in enumerate(_alpha or ""):
+        _TO_DIGIT[_c, ord(_ch)] = _i
+        _FROM_DIGIT[_c, _i] = ord(_ch)
 
 ROUNDS = 8
 SMALL_DOMAIN = 1 << 16  # below this, use an explicit keyed permutation table
@@ -139,6 +146,18 @@ def _classify(cp: np.ndarray) -> np.ndarray:
     cls[lower] = 2
     cls[digit & nonzero & (seen_in_run == 0)] = 3
     cls[digit & (seen_in_run > 0)] = 4
+    letters = upper | lower
+    # Cell barcodes (AAACCTGAGAAGGCCT-1): letters stay DNA bases.
+    dna_letter = np.isin(cp, [65, 67, 71, 84])
+    dna_row = (letters.sum(axis=1) >= 8) & ~(letters & ~dna_letter).any(axis=1)
+    cls[dna_row[:, None] & dna_letter] = 5
+    # Accessions (GSM1480291, SRR123456): the letter prefix is part of the format, so keep it.
+    n_letters = np.argmin(letters, axis=1)  # length of the leading letter run
+    lead_upper = np.cumprod(upper, axis=1).sum(axis=1)
+    rest_digit_or_pad = np.where(np.arange(cp.shape[1])[None, :] >= n_letters[:, None], digit | (cp == 0), True).all(axis=1)
+    accession = (lead_upper == n_letters) & (n_letters >= 2) & (n_letters <= 6) & rest_digit_or_pad \
+        & (digit.sum(axis=1) >= 3)
+    cls[accession[:, None] & upper] = 0
     return cls
 
 
@@ -210,9 +229,9 @@ class Pseudonymizer:
             # Key on the unpadded template, so it does not depend on the batch's widest value.
             k0, k1 = self._template_key(template[row, :lengths[row]].tobytes())
             classes = cls[row, pos].astype(np.int64)
-            digits = (cp[np.ix_(rows, pos)] - _OFFSET[classes]).astype(np.uint64)
+            digits = _TO_DIGIT[classes, np.minimum(cp[np.ix_(rows, pos)], 127)].astype(np.uint64)
             new = self._permute(digits, _RADIX[classes], k0, k1, inverse)
-            out[np.ix_(rows, pos)] = new.astype(np.int64) + _OFFSET[classes]
+            out[np.ix_(rows, pos)] = _FROM_DIGIT[classes, new.astype(np.int64)]
         return _from_codepoints(out)
 
     @staticmethod
@@ -294,7 +313,7 @@ def fresh_ids(examples, n: int, rng: np.random.Generator) -> np.ndarray:
             digits = _decode(idx, radix_list)
             k0, k1 = p._template_key(template[row].tobytes())
             new = p._permute(digits, _RADIX[classes], k0, k1, inverse=False)
-            base[:, pos] = new.astype(np.int64) + _OFFSET[classes]
+            base[:, pos] = _FROM_DIGIT[classes, new.astype(np.int64)]
         parts.append(_from_codepoints(base).astype(object))
     out = np.concatenate(parts) if parts else np.empty(0, dtype=object)
     rng.shuffle(out)

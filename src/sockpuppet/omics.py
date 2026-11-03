@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from scipy.special import ndtr
 from scipy.stats import nbinom
 
@@ -140,40 +141,69 @@ def _trend(log_mean: np.ndarray, log_value: np.ndarray) -> np.ndarray:
         if sel.sum() >= 5:
             centers.append(np.median(log_mean[sel]))
             medians.append(np.median(log_value[sel]))
+    if len(centers) < 2:  # too few genes, or all alike: a flat trend
+        return np.full_like(log_mean, np.median(log_value[ok]))
     return np.interp(log_mean, centers, medians)
 
 
-class MatrixModel:
-    """Fitted per-gene parameters for one matrix; `sample` draws new samples."""
+MODELS = ("negative_binomial", "normal", "beta")
+# Below this many samples, gene-specific parameters identify them (GSE1297: 31 samples,
+# 0.68 memorization at marginals), so the default level is shape.
+SHAPE_BELOW = 100
+BETA_EPS = 1e-3
+CHUNK_CELLS = 20_000_000  # cells (samples x genes) generated at once
 
-    def __init__(self, values: np.ndarray, groups: np.ndarray, kind: str, rank: int, rng: np.random.Generator):
+
+class MatrixModel:
+    """Fitted per-gene parameters for one matrix; `sample` draws new samples.
+
+    `values` may be dense or scipy sparse (single-cell counts): the negative
+    binomial fit then uses sparse sums, and sampling works in chunks."""
+
+    def __init__(self, values, groups: np.ndarray, kind: str, rank: int, rng: np.random.Generator):
         self.kind = kind
-        x = np.where(np.isnan(values), 0.0 if kind == "negative_binomial" else np.nanmean(values, axis=0), values)
+        self.notes: list[str] = []
         self.levels, g = np.unique(groups.astype(str), return_inverse=True)
-        self.group_shares = np.bincount(g) / len(g)
-        n, k = x.shape
+        n, k = values.shape
+        n_g = np.bincount(g, minlength=len(self.levels)).astype(float)
+        self.group_shares = n_g / n
         df_resid = max(n - len(self.levels), 1)
         w = df_resid / (df_resid + SHRINK_PRIOR_DF)
+        indicator = sp.csr_matrix((np.ones(n), (g, np.arange(n))), shape=(len(self.levels), n))
+        sparse = sp.issparse(values)
+        if sparse and rank and n * k > 50_000_000:
+            self.notes.append("factor model skipped: matrix too large to hold densely")
+            rank = 0
 
         if kind == "negative_binomial":
-            libsize = np.maximum(x.sum(axis=1), 1.0)
+            x = sp.csr_matrix(values) if sparse else np.where(np.isnan(values), 0.0, values)
+            libsize = np.maximum(np.asarray(x.sum(axis=1)).ravel(), 1.0)
             self.geo = float(np.exp(np.mean(np.log(libsize))))
             s = libsize / self.geo
             self.log_lib = (float(np.mean(np.log(libsize))), float(np.std(np.log(libsize), ddof=1)) if n > 1 else 0.0)
-            y = x / s[:, None]
-            self.mu = np.vstack([y[g == i].mean(axis=0) for i in range(len(self.levels))])
-            resid = y - self.mu[g]
-            var = (resid ** 2).sum(axis=0) / df_resid
-            mbar = self.mu[g].mean(axis=0)
+            y = sp.diags(1 / s) @ x if sparse else x / s[:, None]
+            self.mu = np.asarray((indicator @ y).todense() if sparse else indicator @ y) / n_g[:, None]
+            sumsq = np.asarray(y.multiply(y).sum(axis=0)).ravel() if sparse else (y ** 2).sum(axis=0)
+            var = np.maximum(sumsq - (n_g[:, None] * self.mu ** 2).sum(axis=0), 0) / df_resid
+            mbar = (n_g[:, None] * self.mu).sum(axis=0) / n
             with np.errstate(all="ignore"):
                 phi = (var - mbar * np.mean(1 / s)) / mbar ** 2
             phi = np.clip(np.nan_to_num(phi, nan=1e-4), 1e-4, 100.0)
             log_mean = np.log(np.where(mbar > 0, mbar, np.nan))
             self.phi = np.exp(w * np.log(phi) + (1 - w) * _trend(log_mean, np.log(phi)))
             self.phi[mbar == 0] = 1e-4
-            scale = np.sqrt(self.mu[g] / s[:, None] + self.phi * self.mu[g] ** 2)
+            if rank:
+                yd = y.toarray() if sparse else y
+                resid = yd - self.mu[g]
+                scale = np.sqrt(self.mu[g] / s[:, None] + self.phi * self.mu[g] ** 2)
         else:
-            self.mu = np.vstack([x[g == i].mean(axis=0) for i in range(len(self.levels))])
+            x = values.toarray() if sparse else np.array(values, dtype=float)
+            if kind == "beta":  # 0-1 values (methylation): a normal model on the logit scale
+                x = np.clip(x, BETA_EPS, 1 - BETA_EPS)
+                x = np.log(x / (1 - x))
+            x = np.where(np.isnan(x), np.nanmean(x, axis=0), x)
+            x = np.nan_to_num(x)
+            self.mu = (indicator @ x) / n_g[:, None]
             resid = x - self.mu[g]
             sd = np.sqrt((resid ** 2).sum(axis=0) / df_resid)
             log_sd = np.log(np.where(sd > 0, sd, np.nan))
@@ -206,22 +236,41 @@ class MatrixModel:
                 setattr(self, name, getattr(self, name)[perm])
         self.loadings = self.loadings[perm]
 
-    def sample(self, groups: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    def sample(self, groups: np.ndarray, rng: np.random.Generator, sparse_out: bool = False):
+        """New samples for the given group labels, generated in chunks; sparse if asked."""
         g = np.searchsorted(self.levels, groups.astype(str))
         g = np.where(self.levels[np.minimum(g, len(self.levels) - 1)] == groups.astype(str), g, 0)
         n, k = len(groups), self.mu.shape[1]
+        chunk = max(1, CHUNK_CELLS // max(k, 1))
+        parts = []
+        for start in range(0, n, chunk):
+            part = self._sample_chunk(g[start:start + chunk], rng)
+            parts.append(sp.csr_matrix(part) if sparse_out else part)
+        if not parts:
+            return sp.csr_matrix((0, k)) if sparse_out else np.zeros((0, k))
+        return sp.vstack(parts, format="csr") if sparse_out else np.vstack(parts)
+
+    def _sample_chunk(self, g: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        n, k = len(g), self.mu.shape[1]
         z = rng.standard_normal((n, k)) * np.sqrt(self.psi)
         if self.loadings.shape[1]:
             z += rng.standard_normal((n, self.loadings.shape[1])) @ self.loadings.T
-        u = np.clip(ndtr(z), 1e-12, 1 - 1e-12)
         if self.kind == "negative_binomial":
             mu_log, sd_log = self.log_lib
             s = np.exp(rng.normal(mu_log, sd_log, n)) / self.geo
-            mean = s[:, None] * self.mu[g]
-            size = 1.0 / self.phi
-            out = nbinom.ppf(u, size, size / (size + mean))
-            return np.where(mean > 0, out, 0.0)
-        return self.mu[g] + self.sd * z
+            out = np.zeros((n, k))
+            live = np.flatnonzero(self.mu[g].max(axis=0) > 0)  # genes never seen expressed stay 0
+            mean = s[:, None] * self.mu[g][:, live]
+            size = 1.0 / self.phi[live]
+            if self.loadings.shape[1]:  # correlated: through the quantile function
+                u = np.clip(ndtr(z[:, live]), 1e-12, 1 - 1e-12)
+                out[:, live] = nbinom.ppf(u, size, size / (size + mean))
+            else:  # independent genes: draw the gamma-Poisson mixture directly (same law, much faster)
+                rate = rng.gamma(np.broadcast_to(size, mean.shape), mean / size)
+                out[:, live] = rng.poisson(rate)
+            return out
+        values = self.mu[g] + self.sd * z
+        return 1 / (1 + np.exp(-values)) if self.kind == "beta" else values
 
 
 def effective_rank(config: PuppetConfig) -> int:
@@ -230,7 +279,7 @@ def effective_rank(config: PuppetConfig) -> int:
     return rank if rank or config.fidelity != "joint" else 2
 
 
-def fit_model(mat: Matrix, config: PuppetConfig, rng: np.random.Generator) -> MatrixModel:
+def fit_model(mat: Matrix, config, rng: np.random.Generator) -> MatrixModel:
     """Fit the matrix model at the config's fidelity:
     shape     - gene parameters shuffled across genes (default under 30 samples);
     marginals - gene-specific parameters;
@@ -252,32 +301,65 @@ def group_slots(real_groups: np.ndarray, n_out: int, shares: np.ndarray, levels:
 
 # --- engine ------------------------------------------------------------------
 
+@dataclass
+class Simulation:
+    values: object        # samples x genes, dense or sparse
+    names: list[str]      # pseudonymized sample names (fresh ones past the real count)
+    slots: np.ndarray     # group label of each puppet sample
+    model: MatrixModel
+    warnings: list[str]
+
+
+def rank_for(settings: dict, level: str) -> int:
+    rank = settings.get("rank") or 0
+    return rank if rank or level != "joint" else 2
+
+
+def small_group_warning(groups: np.ndarray, level: str) -> list[str]:
+    small = {str(g): int(c) for g, c in zip(*np.unique(groups.astype(str), return_counts=True)) if c < 5}
+    if small and len(np.unique(groups)) > 1 and level != "shape":  # shape decouples genes: safe
+        return [f"groups with fewer than 5 samples ({', '.join(f'{g}: {c}' for g, c in small.items())}): a group's "
+                "mean profile over thousands of genes is close to its few samples, which makes them identifiable "
+                "(Homer et al. 2008). Use the shape level, merge groups, or check the report's memorization."]
+    return []
+
+
+def simulate(values, sample_names: list[str], groups: np.ndarray, settings: dict, level: str, seed: int,
+             secret_key: bytes, sparse_out: bool = False) -> Simulation:
+    """Fit the per-gene model at `level` and draw puppet samples, one per real sample
+    (or `samples_out`), each in its real counterpart's group, with pseudonymized names."""
+    from .engine import column_rng
+
+    rng = column_rng(seed, "__omics__")
+    warnings = small_group_warning(groups, level)
+    model = MatrixModel(values, groups, settings["model"], rank_for(settings, level), rng)
+    if level == "shape":
+        model.shuffle_genes(rng)
+    n_out = settings.get("samples_out") or len(sample_names)
+    slots = group_slots(groups, n_out, model.group_shares, model.levels, rng)
+    out = model.sample(slots, rng, sparse_out=sparse_out)
+    real = [str(x) for x in sample_names[: min(n_out, len(sample_names))]]
+    names = [str(x) for x in Pseudonymizer(secret_key).fake_many(real)] if real else []
+    override = settings.get("sample_names") or {}  # set by bundles, to keep joins with linked tables
+    names = [override.get(r, n) for r, n in zip(real, names)]
+    if n_out > len(names):
+        names += [str(x) for x in fresh_ids(sample_names, n_out - len(names), rng)]
+    return Simulation(out, names, slots, model, warnings + model.notes)
+
+
 def make_matrix_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes):
-    from .engine import PuppetResult, column_rng, make_puppet
+    from .engine import PuppetResult, make_puppet
 
     m = config.matrix
-    rng = column_rng(config.seed, "__omics__")
     warnings: list[str] = []
     mat = extract(df, config)
     if np.isnan(mat.values).any():
         warnings.append(f"{int(np.isnan(mat.values).sum())} missing matrix values were treated as "
                         + ("0" if m["model"] == "negative_binomial" else "the gene mean"))
-    small = {str(g): int(c) for g, c in zip(*np.unique(mat.groups.astype(str), return_counts=True)) if c < 5}
-    if small and len(np.unique(mat.groups)) > 1 and config.fidelity != "shape":  # shape decouples genes: safe
-        warnings.append(
-            f"groups with fewer than 5 samples ({', '.join(f'{g}: {c}' for g, c in small.items())}): a group's mean "
-            "profile over thousands of genes is close to its few samples, which makes them identifiable "
-            "(Homer et al. 2008). Use the shape level, merge groups, or check the report's memorization.")
-    model = fit_model(mat, config, rng)
-    n_out = m.get("samples_out") or len(mat.sample_names)
-    slots = group_slots(mat.groups, n_out, model.group_shares, model.levels, rng)
-    values = model.sample(slots, rng)
-
-    pseudo = Pseudonymizer(secret_key)
-    names = list(pseudo.fake_many(mat.sample_names[: min(n_out, len(mat.sample_names))]))
-    if n_out > len(names):
-        names += list(fresh_ids(mat.sample_names, n_out - len(names), rng))
-    names = [str(x) for x in names]
+    sim = simulate(mat.values, mat.sample_names, mat.groups, m, config.fidelity, config.seed, secret_key)
+    warnings += sim.warnings
+    values, names, slots, model = sim.values, sim.names, sim.slots, sim.model
+    n_out = len(names)
 
     value_specs = [s for s in config.columns if s.name not in set(m["annotation_columns"])]
     counts = m["model"] == "negative_binomial"
@@ -333,3 +415,84 @@ def make_matrix_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes
         "groups": [str(x) for x in model.levels], "rank": int(model.loadings.shape[1]),
         "level": config.fidelity}}
     return PuppetResult(puppet, output_specs, mapping, warnings, info)
+
+
+# --- format-native omics files (omics_io) -----------------------------------------
+
+def choose_model(data) -> str:
+    return "negative_binomial" if data.is_counts() else "beta" if data.is_fraction() else "normal"
+
+
+def default_omics_config(data, fidelity: str | None = None, seed: int = 0) -> PuppetConfig:
+    """Settings for an omics file: the matrix section, plus column specs for its sample table."""
+    from .infer import STRING, infer_table
+
+    columns = []
+    if data.sample_info is not None and data.sample_info.shape[1]:
+        info = data.sample_info.astype(object).where(data.sample_info.notna(), None).astype(STRING)
+        columns, _ = infer_table(info, seed=seed)
+    groups = [c.name for c in columns if c.type == "categorical"]
+    level = fidelity or ("shape" if len(data.samples) < SHAPE_BELOW else "marginals")
+    return PuppetConfig(columns=columns, fidelity=level, seed=seed, matrix={
+        "engine": "omics", "source": "file", "format": data.fmt, "model": choose_model(data), "rank": 0,
+        "groups": {}, "group_column": None, "group_candidates": groups, "samples_out": None,
+        "keep_annotations": True, "features_axis": "omics"})
+
+
+def sample_groups(data, m: dict) -> np.ndarray:
+    """Group per sample: from a sample-table column, or the explicit sample -> group map."""
+    column = m.get("group_column")
+    if column and data.sample_info is not None and column in data.sample_info:
+        return data.sample_info[column].astype(object).fillna("NA").astype(str).to_numpy()
+    labels = m.get("groups") or {}
+    return np.array([str(labels.get(s, "all")) for s in data.samples], dtype=object)
+
+
+@dataclass
+class OmicsResult:
+    puppet: object        # OmicsData
+    groups: np.ndarray    # real groups (for the report)
+    slots: np.ndarray     # group of each puppet sample
+    mapping: dict
+    warnings: list[str]
+    info: dict
+
+
+def make_omics_puppet(data, config: PuppetConfig, secret_key: bytes) -> OmicsResult:
+    from .engine import make_puppet
+    from .infer import STRING
+    from .io import to_text_frame
+    from .omics_io import OmicsData
+
+    m = config.matrix
+    if data.shape[1] == 0:
+        raise ValueError("this file has no measurements, only sample information; treat it as a table")
+    groups = sample_groups(data, m)
+    values = data.values
+    if not data.sparse and np.isnan(values).any() and m["model"] == "negative_binomial":
+        values = np.nan_to_num(values)
+    sim = simulate(values, data.samples, groups, m, config.fidelity, config.seed, secret_key, sparse_out=data.sparse)
+    warnings = list(sim.warnings)
+    n_out = len(sim.names)
+
+    info_out = None
+    if data.sample_info is not None and data.sample_info.shape[1]:
+        info = data.sample_info.astype(object).where(data.sample_info.notna(), None).astype(STRING)
+        specs = config.columns or default_omics_config(data).columns
+        sub = PuppetConfig(columns=specs, fidelity="marginals", seed=config.seed, n_rows=n_out,
+                           rare_category_threshold=config.rare_category_threshold, shuffle_real_columns=False)
+        meta = make_puppet(info, sub, secret_key)
+        warnings += meta.warnings
+        info_out = to_text_frame(meta.puppet, meta.output_specs).astype(object)
+        column = m.get("group_column")
+        if column:
+            out_name = next((s.output_name for s in specs if s.name == column), column)
+            if out_name in info_out:
+                info_out[out_name] = list(sim.slots)  # each puppet sample keeps its group
+    features = data.features if m.get("keep_annotations", True) else data.features[["id"]]
+    puppet = OmicsData(sim.values, sim.names, features.copy(), info_out, data.fmt, dict(data.meta))
+    mapping = {"columns": {}, "pseudonymized": {"<sample names>": {"namespace": ""}}}
+    info = {"rows": n_out, "fidelity": config.fidelity, "omics": {
+        "model": m["model"], "samples": len(data.samples), "genes": data.shape[1], "sparse": data.sparse,
+        "groups": [str(x) for x in sim.model.levels], "rank": int(sim.model.loadings.shape[1]), "level": config.fidelity}}
+    return OmicsResult(puppet, groups, sim.slots, mapping, warnings, info)

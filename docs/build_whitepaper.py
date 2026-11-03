@@ -240,7 +240,7 @@ def _decisions(H):
     y -= 6
     decision_label(d, right_x + 6, y - 12, "Decision 6 · Level", fill=S2)
     y = option_rows(d, right_x + 6, y - 16, rw + [0.001], [
-        ("shape", "Gene parameters shuffled across genes: real distributions and group effects, no gene follows the real samples. Default under 30 samples", ""),
+        ("shape", "Gene parameters shuffled across genes: real distributions and group effects, no gene follows the real samples. Default under 100 samples", ""),
         ("marginals", "Gene-specific parameters. 30+ samples, after the report", ""),
         ("joint", "Plus a factor model (rank 2) for gene–gene correlation. Many samples", ""),
     ], colors.HexColor("#fbd9c8"))
@@ -653,7 +653,7 @@ def build():
         "effects to whole log2 steps, did not remove the signal in testing. What does is the <b>shape</b> level: each "
         "gene receives another gene's fitted parameters. The distribution of expression, the mean–variance trend, "
         "zero fractions, library sizes and the size of group effects stay realistic, while no gene's values follow the "
-        "real samples any more. Shape is the default under 30 samples; marginals keeps gene-specific parameters, and "
+        "real samples any more. Shape is the default under 100 samples; marginals keeps gene-specific parameters, and "
         "joint adds a factor model (rank 2) for gene–gene correlation."))
 
     # 6
@@ -780,7 +780,7 @@ def build():
     story += bullets([
         "<b>No formal guarantee.</b> The report measures specific attacks on held-out data; it does not bound all "
         "attacks. A differential-privacy mode for categorical tables is planned.",
-        "<b>Small data.</b> Tables of a few hundred rows at joint level, and omics studies under about 30 samples at "
+        "<b>Small data.</b> Tables of a few hundred rows at joint level, and omics studies under about 100 samples at "
         "marginals level, show measurable memorization; the defaults and the report steer users away from them, but "
         "the tests have little statistical power there.",
         "<b>Relationships beyond pairs.</b> The Gaussian copula keeps monotone pairwise dependence, not interactions "

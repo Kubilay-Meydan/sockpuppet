@@ -29,11 +29,21 @@ FORMATS = {
     ".csv": "csv",
     ".tsv": "tsv",
     ".tab": "tsv",
+    ".maf": "tsv",
     ".txt": "txt",
     ".xlsx": "xlsx",
     ".parquet": "parquet",
     ".pq": "parquet",
+    ".feather": "feather",
+    ".arrow": "feather",
+    ".ipc": "feather",
+    ".jsonl": "jsonl",
+    ".ndjson": "jsonl",
 }
+
+
+class UnsupportedData(ValueError):
+    pass
 
 
 def detect_format(path: str | Path, reading: bool = False) -> str:
@@ -86,8 +96,10 @@ def _open_text(path: Path):
     return gzip.open(path, "rt", newline="") if path.suffix.lower() == ".gz" else open(path, newline="")
 
 
-def _header(path: Path, sep: str) -> list[str]:
+def _header(path: Path, sep: str, skip: int = 0) -> list[str]:
     with _open_text(path) as f:
+        for _ in range(skip):
+            f.readline()
         return next(csv.reader(f, delimiter=sep))
 
 
@@ -127,16 +139,21 @@ def _to_frame(table: pa.Table) -> pd.DataFrame:
 def read_table(path: str | Path) -> pd.DataFrame:
     """Read a table with every cell as a stripped string (Arrow-backed), missing as NA."""
     path = Path(path)
+    if path.name.lower().endswith((".vcf", ".vcf.gz", ".bcf")):
+        raise UnsupportedData("VCF/BCF genotype files aren't supported: genotypes identify people directly and "
+                              "need a dedicated model. Export the variant annotations as a table instead.")
     fmt = detect_format(path, reading=True)
     if fmt in ("csv", "tsv", "txt"):
         sep = {"csv": ",", "tsv": "\t"}.get(fmt) or _sniff_sep(path)
-        names = [n.strip() for n in _header(path, sep)]
+        skip, header_line = _comment_lines(path, sep)
+        names = [n.strip() for n in (header_line if header_line is not None else _header(path, sep, skip))]
         # A first row of only numbers (and missing markers) is data, not a header (UCI-style files).
         headerless = all(_is_number(n) or n in NA_VALUES for n in names) and any(_is_number(n) for n in names)
         names = [f"column_{i + 1}" for i in range(len(names))] if headerless else _dedupe(names)
         table = pacsv.read_csv(
             path,
-            read_options=pacsv.ReadOptions(block_size=1 << 24, column_names=names, skip_rows=0 if headerless else 1),
+            read_options=pacsv.ReadOptions(block_size=1 << 24, column_names=names,
+                                           skip_rows=skip + (0 if headerless or header_line is not None else 1)),
             parse_options=pacsv.ParseOptions(delimiter=sep),
             convert_options=pacsv.ConvertOptions(
                 column_types={n: pa.string() for n in names},
@@ -157,9 +174,36 @@ def read_table(path: str | Path) -> pd.DataFrame:
                         for v in c]
                 cols[str(name)] = pa.array(text, pa.string())
         table = pa.table(cols)
+    elif fmt == "feather":
+        import pyarrow.feather as feather
+
+        table = feather.read_table(path)
+    elif fmt == "jsonl":
+        import pyarrow.json as pajson
+
+        table = pajson.read_json(path)
     else:
         table = pq.read_table(path)
     return _to_frame(table)
+
+
+def _comment_lines(path: Path, sep: str) -> tuple[int, list[str] | None]:
+    """Leading comment lines to skip (MAF "#version 2.4", "## key=value" headers), and
+    the header if it is itself written as a comment ("#CHROM\tPOS...")."""
+    skip, last = 0, None
+    with _open_text(path) as f:
+        for line in f:
+            if not line.startswith("#"):
+                break
+            skip += 1
+            last = line
+        else:
+            line = ""
+    if last is not None and not last.startswith("##") and line and \
+            len(last.rstrip("\n").split(sep)) == len(line.rstrip("\n").split(sep)) > 1:
+        # "#col1<TAB>col2..." with as many fields as the data: that line is the header.
+        return skip, next(csv.reader([last[1:].rstrip("\n")], delimiter=sep))
+    return skip, None
 
 
 def _format_column(col: pd.Series, spec: ColumnSpec | None) -> pa.Array:
@@ -203,6 +247,13 @@ def write_table(df: pd.DataFrame, path: str | Path, specs: dict[str, ColumnSpec]
         pacsv.write_csv(table, sink, write_options=options)
         if not isinstance(sink, str):
             sink.close()
+    elif fmt == "feather":
+        import pyarrow.feather as feather
+
+        feather.write_feather(pa.Table.from_pandas(df, preserve_index=False), str(path))
+    elif fmt == "jsonl":
+        text = to_text_frame(df, specs)
+        text.astype(object).where(text.notna(), None).to_json(path, orient="records", lines=True, force_ascii=False)
     elif fmt == "xlsx":
         if len(df) > XLSX_MAX_ROWS:
             raise ValueError(f"XLSX holds at most {XLSX_MAX_ROWS} rows; write CSV or Parquet instead")

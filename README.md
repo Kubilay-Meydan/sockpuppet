@@ -21,6 +21,8 @@ sockpuppet inspect patients.csv                 # inferred types + default actio
 sockpuppet init patients.csv -o patients.json   # editable config
 sockpuppet make patients.csv -c patients.json   # -> patients.puppet.csv + report
 sockpuppet make patients.xlsx --fidelity joint --rows 50 --seed 1
+sockpuppet make cells.h5ad --groups condition --format mtx   # omics file, other output format
+sockpuppet bundle counts.tsv GSE60450_series_matrix.txt -o study.zip --groups immunophenotype
 sockpuppet reveal QX-00948                      # puppet ID -> real ID (needs the local key)
 sockpuppet ui                                   # local web interface
 ```
@@ -44,8 +46,47 @@ per-session token on every request and refuses other host names. Uploads sit in
 a private temporary folder deleted when the server stops; keys, mappings and
 reports are saved in `~/.sockpuppet` exactly as with `make`.
 
-Formats: CSV, TSV, TXT (delimiter sniffed), optionally gzipped; XLSX; Parquet.
-The puppet is written in the format of the output file's extension.
+Omics files open in their own mode: model (counts, continuous, fractions),
+number of puppet samples, factors for joint level, whether feature annotations
+are kept, and sample groups (none, a sample-table column, a part of the sample
+names, or typed per sample), with tabs for samples, features and the sample
+table. Drop several files or a folder and they open as a **bundle**: Sock Puppet
+links them by shared sample names and makes all the puppets consistently (see
+below). The menu at the top right changes with what is open: conversions
+between table and matrix, group helpers, adding or removing bundle files, and
+exporting or importing the settings as JSON.
+
+### Formats
+
+| kind | read | write |
+|---|---|---|
+| tables | CSV, TSV, TXT (delimiter sniffed, `##` comment lines skipped, `#header` lines used), optionally gzipped; XLSX; Parquet; Feather/Arrow IPC; JSON lines; MAF | the same |
+| expression | GCT 1.2/1.3; GEO series matrix (`!Sample_` metadata becomes the sample table; a metadata-only file opens as a table); featureCounts | the same |
+| single cell | 10x Matrix Market (folder, `.zip` or `.tar.gz`, v2 and v3); 10x HDF5 (v2, v3); AnnData `.h5ad` (dense, CSR, CSC; categorical and nullable columns); Loom | the same |
+| per-sample files | HTSeq-count, Salmon `quant.sf`, kallisto `abundance.tsv`, RSEM `.results`, merged into one matrix (several files or one archive) | a zip of per-sample files |
+
+HDF5 formats need `pip install 'sockpuppet[omics]'` (h5py). VCF/BCF files
+are refused with an explanation: genotypes need a different model. Every
+format round-trips in the tests; h5ad files written by anndata 0.13 are read,
+and ours open in anndata. Tested on public data: 10x PBMC 3k (v1 tarball), PBMC
+1k (v3 HDF5), GEO GSE1297 (microarray series matrix) and GSE60450.
+
+### Bundles (multi-omics)
+
+`sockpuppet bundle` (or dropping several files on the UI) opens matrices and
+tables together and links a matrix's samples to the table column that names
+them: exact names, or a key at a name boundary (`MCL1-LA` in the table,
+`MCL1-LA_BC2CTUACXX_GATCAG_L001` in the matrix; `Sample name: MCL1-LA` also
+matches). Linked samples get the same pseudonym in every puppet, built from
+the pseudonym of the key, so the puppets join exactly as the real files do.
+That includes every table column repeating the key, such as GEO's `title`
+and `description`. With `--groups COLUMN` the matrix groups come from that
+metadata column, which is kept next to its samples so the files agree. The
+output is one zip with all puppets and a README; reports stay local.
+
+Personal columns (names of contacts, e-mail addresses, phone numbers, postal
+addresses), common in GEO sample sheets, are typed `id` and pseudonymized,
+never copied as categories.
 
 ## Fidelity levels
 
@@ -113,7 +154,9 @@ to thousands of genes, so:
 
 - counts get a **negative binomial per gene** (mean per sample group,
   dispersion shrunk towards the mean–dispersion trend, as in DESeq2/edgeR) and
-  log-normal library sizes; normalized values get a normal per gene;
+  log-normal library sizes; normalized values get a normal per gene; fractions
+  in 0–1 (methylation beta values) a normal on the logit scale;
+- sparse single-cell matrices stay sparse and are drawn in chunks;
 - puppet sample *k* stands in for real sample *k*: same group, pseudonymized
   name (so it joins with a pseudonymized metadata table), values from the model;
 - gene IDs and annotations (length, chromosome) are kept, in order.
@@ -122,8 +165,8 @@ Levels mean something specific here:
 
 | level | gene parameters | when |
 |-------|-----------------|------|
-| `shape` | fitted, then **shuffled across genes**: realistic distributions, mean–variance trend and group effects, but no gene's values follow the real samples | default under 30 samples |
-| `marginals` | gene-specific | 30+ samples, after checking the report |
+| `shape` | fitted, then **shuffled across genes**: realistic distributions, mean–variance trend and group effects, but no gene's values follow the real samples | default under 100 samples |
+| `marginals` | gene-specific | 100+ samples, after checking the report |
 | `joint` | gene-specific + factor model (rank 2, or `matrix.rank`) | many samples |
 
 Groups (`matrix.groups`: sample → group for genes × samples files, or a
@@ -217,10 +260,12 @@ Never share these with the puppet.
 
 - Pseudonymization alone is not anonymization.
 - **Few samples, many features.** Any gene-specific statistic from a handful
-  of samples identifies them. The omics engine defaults to `shape` under 30
+  of samples identifies them. The omics engine defaults to `shape` under 100
   samples; above that, check the report's memorization before using
-  `marginals` or `joint`. The report's matrix test averages up to 30 splits but
-  has little power under 20 samples.
+  `marginals` or `joint`. The report's matrix test averages up to 30 splits,
+  but those splits reuse the same samples, so its standard error counts at most
+  n/4 of them; a high share that small data can't confirm is reported as
+  "review", not "low risk".
 - Reproducibility needs the same seed, config and secret key.
 
 ## Tests

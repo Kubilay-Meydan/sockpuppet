@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sock Puppet fidelity levels</title>
+<style>
+:root {
+  --bg: #f5f3ee;
+  --surface: #fbfaf7;
+  --ink: #1e1d1b;
+  --ink-2: #5b5953;
+  --muted: #8e8b83;
+  --line: #e1ded6;
+  --line-2: #cfcbc1;
+  --btn: #34332f;
+  --btn-hover: #1e1d1b;
+  --btn-ink: #f5f3ee;
+  --real: #1e1d1b;
+  --kept: #9a968d;
+  --puppet: #df5b27;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--sans); }
+main { max-width: 980px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-right)) 56px max(16px, env(safe-area-inset-left));
+  display: grid; gap: 24px; }
+header { display: grid; gap: 8px; max-width: 64ch; }
+h1 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+header p, .level p, footer { margin: 0; color: var(--ink-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.level { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px 20px 14px; display: grid; gap: 10px; min-width: 0; }
+.level-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.level h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.tag { font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2);
+  border: 1px solid var(--line-2); border-radius: 99px; padding: 4px 8px; }
+.level p { max-width: 72ch; }
+.level p b { color: var(--ink); font-weight: 500; }
+.play { margin-left: auto; font: 600 13px var(--sans); color: var(--btn-ink); background: var(--btn); border: 0; border-radius: 9px; padding: 8px 14px; cursor: pointer; }
+.play:hover { background: var(--btn-hover); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.strip { overflow-x: auto; }
+.strip svg { display: block; width: 100%; min-width: 620px; height: auto; }
+svg text { font-family: var(--sans); fill: var(--ink-2); }
+svg .lv-title { font-size: 12px; font-weight: 600; fill: var(--ink); letter-spacing: .06em; text-transform: uppercase; }
+svg .lv-num { font-family: var(--mono); font-size: 11px; }
+svg .lv-stat { font-family: var(--mono); font-size: 12px; fill: var(--ink); }
+footer { font-size: 13px; max-width: 72ch; }
+@media (prefers-reduced-motion: reduce) { .play { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Three ways to knit a puppet</h1>
+    <p>Each row follows the same small table (age and blood pressure, 36 patients) through one fidelity level: what Sock Puppet learns from the real rows, and what it draws new rows from. Press Play to watch the values move.</p>
+    <div class="legend">
+      <span><i style="background:var(--real)"></i>real rows</span>
+      <span><i style="background:var(--kept)"></i>what the model keeps</span>
+      <span><i style="background:var(--puppet)"></i>puppet rows (new values)</span>
+    </div>
+  </header>
+
+  <section class="level" data-level="shape">
+    <div class="level-head"><h2>Shape</h2><span class="tag">safest</span><button class="play">▶ Play</button></div>
+    <p>Only the outline survives: column types, formats, the range and the share of missing values. New values are spread evenly across each range. <b>Good for:</b> checking that a pipeline runs at all.</p>
+    <div class="strip"><svg role="img" aria-label="Shape level: real values reduced to their range, puppet values spread evenly"></svg></div>
+  </section>
+
+  <section class="level" data-level="marginals">
+    <div class="level-head"><h2>Marginals</h2><span class="tag">each column real</span><button class="play">▶ Play</button></div>
+    <p>Every column is broken apart and stacked into its own distribution. Puppet rows pick an age and a blood pressure from those piles <b>independently</b>, so each column looks real but the link between them is gone (r drops to about 0).</p>
+    <div class="strip"><svg role="img" aria-label="Marginals level: values sorted into per-column histograms, then redrawn independently"></svg></div>
+  </section>
+
+  <section class="level" data-level="joint">
+    <div class="level-head"><h2>Joint</h2><span class="tag">most realistic</span><button class="play">▶ Play</button></div>
+    <p>Same piles, plus how the columns move together (a Gaussian copula). Puppet rows draw age and blood pressure <b>as a pair</b>, so older puppets still tend to have higher pressure. Most useful, and the level the privacy report watches most closely.</p>
+    <div class="strip"><svg role="img" aria-label="Joint level: per-column histograms plus their correlation, redrawn as linked pairs"></svg></div>
+  </section>
+
+  <footer>For omics matrices the levels mean the same thing per gene: shape gives each gene another gene's parameters, marginals keeps each gene's own, and joint adds gene–gene correlation. Under about 100 samples, Sock Puppet starts at shape. The numbers here are a made-up example.</footer>
+</main>
+<script src="/levels.js"></script>
+<script>
+for (const section of document.querySelectorAll(".level")) {
+  const scene = SockLevels.build(section.querySelector("svg"), section.dataset.level);
+  section.querySelector(".play").addEventListener("click", () => SockLevels.play(scene));
+}
+</script>
+</body>
+</html>

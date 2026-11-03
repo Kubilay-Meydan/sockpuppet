@@ -3,6 +3,7 @@ import json
 import threading
 from http.server import ThreadingHTTPServer
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -125,3 +126,108 @@ def test_schema_generator():
         generate_from_schema([{"name": "x"}, {"name": "x"}], 10)
     with pytest.raises(SchemaError):  # only 10 possible IDs
         generate_from_schema([{"name": "id", "type": "id", "spec": "A-0"}], 50)
+
+
+def test_meta_and_quit(server):
+    app, port = server
+    status, data, _ = request(port, "GET", "/api/meta")
+    meta = json.loads(data)
+    assert status == 200 and meta["home"] and meta["version"]
+    assert request(port, "POST", "/api/quit", b"{}")[0] == 403  # needs the token
+    status, result = post_json(port, app, "/api/quit", {})
+    assert status == 200 and result["ok"]
+
+
+def omics_files(n=8, k=60, seed=0):
+    rng = np.random.default_rng(seed)
+    names = [f"MCL1-{c}_BC2CT_L00{i}" for i, c in enumerate("ABCDEFGH"[:n])]
+    x = rng.negative_binomial(5, 0.05, size=(k, n))
+    counts = pd.DataFrame(np.c_[np.arange(k), x], columns=["gene"] + names).to_csv(sep="\t", index=False).encode()
+    meta = pd.DataFrame({"description": [f"Sample name: MCL1-{c}" for c in "ABCDEFGH"[:n]],
+                         "cell": ["basal"] * (n // 2) + ["luminal"] * (n - n // 2)}).to_csv(index=False).encode()
+    return counts, meta
+
+
+def upload(port, app, name, body, bundle=None):
+    q = f"/api/upload?name={name}" + (f"&bundle={bundle}" if bundle else "")
+    status, data, _ = request(port, "POST", q, body, {"X-SP-Token": app.token})
+    return status, json.loads(data)
+
+
+def test_omics_upload_describe_generate(server):
+    app, port = server
+    counts, _ = omics_files()
+    status, info = upload(port, app, "counts.tsv", counts)
+    assert status == 200 and info["mode"] == "omics" and info["rows"] == 8 and info["cols"] == 60
+    assert len(info["samples"]) == 8 and info["featurePreview"]["annotationCols"] == 1
+    assert "negative_binomial" in info["models"] and info["config"]["fidelity"] == "shape"
+    cfg = info["config"]
+    cfg["matrix"]["groups"] = {s["name"]: ("a" if i < 4 else "b") for i, s in enumerate(info["samples"])}
+    cfg["matrix"]["samples_out"] = 12
+    fmt = info["outputs"][0][0]
+    status, result = post_json(port, app, "/api/generate", {"session": info["session"], "index": 0, "config": cfg, "format": fmt})
+    assert status == 200, result
+    assert result["rows"] == 12 and result["privacy"]["checks"]
+    status, body, _ = request(port, "GET", result["download"])
+    assert status == 200 and body
+    status, report, _ = request(port, "GET", result["report"])
+    assert status == 200
+
+
+def test_convert_table_to_omics_and_back(server):
+    app, port = server
+    counts, _ = omics_files()
+    _, info = upload(port, app, "counts.tsv", counts)
+    status, table = post_json(port, app, "/api/convert", {"session": info["session"], "index": 0, "to": "table"})
+    assert status == 200 and table["mode"] == "table" and table["cols"] == 9
+    status, back = post_json(port, app, "/api/convert", {"session": info["session"], "index": 0, "to": "omics", "axis": "rows"})
+    assert status == 200 and back["mode"] == "omics" and back["rows"] == 8
+
+
+def test_bundle_upload_link_generate_remove(server):
+    app, port = server
+    counts, meta = omics_files()
+    status, first = upload(port, app, "counts.tsv", counts, bundle="new")
+    assert status == 200
+    sid = first["session"]
+    upload(port, app, "meta.csv", meta, bundle=sid)
+    status, info = post_json(port, app, "/api/bundle/open", {"session": sid})
+    assert status == 200 and info["mode"] == "bundle" and len(info["datasets"]) == 2
+    link = info["links"][0]
+    assert link["matched"] == 8 and "cell" in link["groupCandidates"]
+    configs = {str(d["index"]): d["config"] for d in info["datasets"]}
+    status, made = post_json(port, app, "/api/bundle/generate", {"session": sid, "configs": configs, "formats": {}, "groupColumn": "cell"})
+    assert status == 200, made
+    assert len(made["results"]) == 2
+    status, body, res = request(port, "GET", made["download"])
+    assert status == 200 and body[:2] == b"PK"
+    status, rest = post_json(port, app, "/api/remove", {"session": sid, "index": 1})
+    assert status == 200 and rest["mode"] in ("omics", "bundle")
+
+
+def test_adding_files_to_an_open_table_makes_a_bundle(server):
+    app, port = server
+    counts, meta = omics_files()
+    _, info = upload(port, app, "counts.tsv", counts)
+    upload(port, app, "meta.csv", meta, bundle=info["session"])
+    status, both = post_json(port, app, "/api/bundle/open", {"session": info["session"]})
+    assert status == 200 and both["mode"] == "bundle"
+    assert sorted(d["name"] for d in both["datasets"]) == ["counts.tsv", "meta.csv"]
+    assert both["links"] and both["links"][0]["matched"] == 8
+
+
+def test_bundle_rejects_unsafe_paths(server):
+    app, port = server
+    status, _ = upload(port, app, "../evil.csv", b"a,b\n1,2\n", bundle="new")
+    assert status == 400
+
+
+def test_levels_page_and_script(server):
+    app, port = server
+    status, page, res = request(port, "GET", "/levels")
+    assert status == 200 and b"/levels.js" in page and b"googleapis" not in page
+    assert "default-src 'self'" in res.getheader("Content-Security-Policy")
+    status, js, res = request(port, "GET", "/levels.js")
+    assert status == 200 and b"SockLevels" in js and "javascript" in res.getheader("Content-Type")
+    status, index, _ = request(port, "GET", "/")
+    assert b'src="/levels.js"' in index and b'data-m="levels"' in index
