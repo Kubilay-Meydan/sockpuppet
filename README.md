@@ -96,6 +96,10 @@ In the web interface, **Side by side** shows the real and puppet previews next t
 each other with the same columns in the same order and width, scrolling together.
 The grey line under each column's action says what will happen to it (for
 categories: the real labels are kept and drawn by frequency; hover for details).
+The fidelity control is a slider from **Safest** (Shape) to **Most realistic**
+(Joint). The level recommended for the file has a dashed ring; its **?** says why
+(Marginals for tables; Shape for omics data under about 100 samples). Hovering a
+level plays a short animation of how it works.
 
 Personal columns (names of contacts, e-mail addresses, phone numbers, postal
 addresses), common in GEO sample sheets, are typed `id` and pseudonymized,

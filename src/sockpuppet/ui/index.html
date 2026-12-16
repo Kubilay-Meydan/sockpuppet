@@ -71,6 +71,38 @@ a.btn { text-decoration: none; display: inline-block; }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 9px; padding: 2px; background: var(--surface); }
 .seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 7px; color: var(--ink-2); }
 .seg button.on { background: var(--btn); color: var(--btn-ink); }
+/* fidelity: a three-stop slider from safest (green) to most realistic (amber) */
+.lvl { display: inline-flex; align-items: flex-start; gap: 8px; }
+.lvl-end { font-size: 11.5px; line-height: 18px; color: var(--ink-2); white-space: nowrap; }
+.lvl-track { --stop: 76px; position: relative; display: grid; grid-template-columns: repeat(3, var(--stop)); }
+.lvl-track::before, .lvl-track::after { content: ""; position: absolute; left: calc(var(--stop) / 2); top: 7px; height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--good), var(--warn)) 0 0 / calc(var(--stop) * 2) 100%; }
+.lvl-track::before { right: calc(var(--stop) / 2); opacity: .22; }
+.lvl-track::after { width: 0; transition: width .25s ease; }
+.lvl-track[data-on="marginals"]::after { width: var(--stop); }
+.lvl-track[data-on="joint"]::after { width: calc(var(--stop) * 2); }
+.lvl-track button { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: transparent; padding: 0 0 1px;
+  color: var(--ink-2); font: inherit; font-size: 12.5px; cursor: pointer; border-radius: 6px; }
+.lvl-track button i { position: relative; z-index: 1; width: 14px; height: 14px; margin: 2px 0; border-radius: 50%; background: var(--surface);
+  border: 2px solid var(--line-2); transition: all .2s ease; }
+.lvl-track button:hover i { border-color: var(--ink-2); }
+.lvl-track button[data-l="shape"] { --c: var(--good); }
+.lvl-track button[data-l="marginals"] { --c: color-mix(in srgb, var(--good), var(--warn)); }
+.lvl-track button[data-l="joint"] { --c: var(--warn); }
+.lvl-track button.on i { width: 18px; height: 18px; margin: 0; background: var(--c); border-color: var(--surface); box-shadow: 0 0 0 1.5px var(--c); }
+.lvl-track button.on span { color: var(--ink); font-weight: 600; }
+.lvl-track button:nth-of-type(1) { grid-column: 1; } .lvl-track button:nth-of-type(2) { grid-column: 2; } .lvl-track button:nth-of-type(3) { grid-column: 3; }
+/* the level Sock Puppet recommends for this file: a dashed halo and a "?" that says why */
+.lvl-track button.rec i::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1.5px dashed var(--c); }
+.lvl-track button.rec.on i::after { inset: -5px; }
+.lvl-track .lvl-rec { position: absolute; z-index: 2; top: -9px; left: calc(var(--stop) * var(--i, 1) + var(--stop) / 2 + 11px);
+  width: 15px; height: 15px; padding: 0; border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface);
+  color: var(--ink-2); font: 600 10px/13px var(--sans); text-align: center; cursor: help; }
+.lvl-track .lvl-rec:hover, .lvl-track .lvl-rec[aria-expanded="true"] { border-color: var(--ink); color: var(--ink); }
+#recpop { position: fixed; z-index: 46; width: min(320px, calc(100vw - 32px)); padding: 10px 12px; background: var(--surface);
+  border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(30, 29, 27, .12); font-size: 13px; }
+#recpop b { font-weight: 600; }
+#recpop p { margin: 4px 0 0; color: var(--ink-2); line-height: 1.45; }
 .field { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
 .field input, .field select, select.mini, input.mini { border: 1px solid var(--line-2); background: var(--surface);
   border-radius: 7px; padding: 5px 8px; }
@@ -299,6 +331,7 @@ table.grid.fixed { table-layout: fixed; }
   <div class="sep" role="separator"></div>
   <button role="menuitem" data-m="quit" class="quit">Quit</button>
 </div>
+<div id="recpop" role="tooltip" hidden><b id="rectitle"></b><p id="rectext"></p></div>
 <div id="levelpop" role="tooltip" hidden>
   <div class="lp-head"><b id="lptitle"></b><span class="lp-tag" id="lptag"></span></div>
   <p id="lptext"></p>
@@ -338,8 +371,13 @@ table.grid.fixed { table-layout: fixed; }
         <div class="links" id="links" hidden></div>
         <div class="bar">
           <span class="field">Fidelity</span>
-          <div class="seg" id="level">
-            <button data-l="shape" aria-describedby="levelpop">Shape</button><button data-l="marginals" aria-describedby="levelpop">Marginals</button><button data-l="joint" aria-describedby="levelpop">Joint</button>
+          <div class="lvl">
+            <span class="lvl-end">Safest</span>
+            <div class="lvl-track" id="level" role="radiogroup" aria-label="Fidelity, from safest to most realistic">
+              <button role="radio" data-l="shape" aria-describedby="levelpop"><i></i><span>Shape</span></button><button role="radio" data-l="marginals" aria-describedby="levelpop"><i></i><span>Marginals</span></button><button role="radio" data-l="joint" aria-describedby="levelpop"><i></i><span>Joint</span></button>
+              <button class="lvl-rec" id="levelrec" aria-describedby="recpop" aria-label="Why this level is recommended">?</button>
+            </div>
+            <span class="lvl-end">Most realistic</span>
           </div>
           <span class="hint" id="levelhint"></span>
           <span class="spacer"></span>
@@ -972,12 +1010,59 @@ const LEVEL_SAY_OMICS = {
 function setLevel(level, quiet) {
   if (!S) return;
   S.config.fidelity = level;
-  for (const b of $("level").children) b.classList.toggle("on", b.dataset.l === level);
+  for (const b of $("level").querySelectorAll("button[data-l]")) { b.classList.toggle("on", b.dataset.l === level); b.setAttribute("aria-checked", b.dataset.l === level); b.tabIndex = b.dataset.l === level ? 0 : -1; }
+  $("level").dataset.on = level;
+  markRecommended();
   $("levelhint").textContent = LEVEL_HINTS[isOmics() ? "matrix" : "table"][level];
   $("rankfield").hidden = level !== "joint";
-  if (!quiet) { speak((isOmics() ? LEVEL_SAY_OMICS : LEVEL_SAY)[level]); renderGroups(); }
+  if (!quiet) { speak((isOmics() ? LEVEL_SAY_OMICS : LEVEL_SAY)[level]); renderGroups(); if (!isOmics()) renderGrid(); }
 }
-$("level").onclick = (e) => { const l = e.target.dataset.l; if (l) { setLevel(l); if (!$("levelpop").hidden) showLevelPop(e.target); } };
+$("level").onclick = (e) => { const b = e.target.closest("button[data-l]"); if (b) { setLevel(b.dataset.l); if (!$("levelpop").hidden) showLevelPop(b); } };
+$("level").onkeydown = (e) => {  // a radio group: arrow keys move along the slider
+  if (e.target.id === "levelrec") return;
+  const stops = [...$("level").querySelectorAll("button[data-l]")], i = stops.findIndex((b) => b.classList.contains("on"));
+  const j = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, Home: 0, End: stops.length - 1 }[e.key];
+  if (j === undefined || j < 0 || j >= stops.length || j === i) return;
+  e.preventDefault(); setLevel(stops[j].dataset.l); stops[j].focus();
+};
+
+/* The level Sock Puppet starts a file at is its recommendation: marked on the slider,
+   with a "?" that explains the choice for this file. */
+const LEVEL_NAMES = { shape: "Shape", marginals: "Marginals", joint: "Joint" };
+function recommendedLevel() { return (ORIGINAL[CUR] || S.config).fidelity; }
+function recommendWhy() {
+  const level = recommendedLevel(), n = S.rows;
+  if (isOmics() && level === "shape")
+    return `With ${plural(n, "sample")}, values kept gene by gene could point back to the real samples, so Shape is the safe start. Marginals makes sense from about 100 samples.`;
+  if (isOmics())
+    return `With ${plural(n, "sample")}, each gene can keep its own mean and spread without pointing back to a sample. Shape is safer; Joint also keeps how genes move together.`;
+  return "Every column looks like yours, and no column carries information about another, so it is the best balance of safety and realism. "
+    + "Pick Joint only if your pipeline depends on relationships between columns, then check the privacy report. Shape is safest when only the format matters.";
+}
+function markRecommended() {
+  const rec = recommendedLevel(), stops = [...$("level").querySelectorAll("button[data-l]")];
+  stops.forEach((b, i) => { b.classList.toggle("rec", b.dataset.l === rec); if (b.dataset.l === rec) $("levelrec").style.setProperty("--i", i); });
+  $("levelrec").title = "";
+}
+function showRecPop() {
+  const pop = $("recpop"), r = $("levelrec").getBoundingClientRect();
+  $("rectitle").textContent = `Recommended for this file: ${LEVEL_NAMES[recommendedLevel()]}`;
+  $("rectext").textContent = recommendWhy();
+  pop.hidden = false;
+  const w = pop.offsetWidth;
+  pop.style.left = `${Math.max(16, Math.min(innerWidth - w - 16, r.left + r.width / 2 - w / 2))}px`;
+  pop.style.top = `${r.bottom + 8}px`;
+  $("levelrec").setAttribute("aria-expanded", "true");
+}
+function hideRecPop() { $("recpop").hidden = true; $("levelrec").setAttribute("aria-expanded", "false"); }
+$("levelrec").addEventListener("mouseenter", showRecPop);
+$("levelrec").addEventListener("mouseleave", hideRecPop);
+$("levelrec").addEventListener("focus", showRecPop);
+$("levelrec").addEventListener("blur", hideRecPop);
+$("levelrec").addEventListener("click", (e) => {
+  e.stopPropagation();
+  speak(`I'd go with ${LEVEL_NAMES[recommendedLevel()]} here. ${recommendWhy()}`);
+});
 
 /* Hovering (or focusing) a level opens a small window that plays how that level makes a puppet. */
 const LEVEL_TAGS = { shape: "safest", marginals: "each column real", joint: "most realistic" };
@@ -1007,15 +1092,15 @@ function hideLevelPop() {
   $("levelpop").hidden = true;
   if (popScene) SockLevels.reset(popScene);
 }
-for (const btn of $("level").children) {
+for (const btn of $("level").querySelectorAll("button[data-l]")) {
   btn.addEventListener("mouseenter", () => { clearTimeout(popTimer); popTimer = setTimeout(() => showLevelPop(btn), 250); });
   btn.addEventListener("mouseleave", hideLevelPop);
   btn.addEventListener("focus", () => { if (btn.matches(":focus-visible")) showLevelPop(btn); });
   btn.addEventListener("blur", hideLevelPop);
 }
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideLevelPop(); });
-window.addEventListener("scroll", hideLevelPop, true);
-window.addEventListener("resize", hideLevelPop);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideLevelPop(); hideRecPop(); } });
+window.addEventListener("scroll", () => { hideLevelPop(); hideRecPop(); }, true);
+window.addEventListener("resize", () => { hideLevelPop(); hideRecPop(); });
 
 /* ---------------- omics controls ---------------- */
 $("model").onchange = (e) => {
