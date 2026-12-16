@@ -61,6 +61,12 @@ normal model) and `gse60450_series` (metadata-only series matrix, opened as a
 table and linked to the GSE60450 counts as a bundle: 12/12 samples matched,
 joins verified on the puppets). Each folder holds `data/` and the puppet.
 
+## Real-life-size test: SDTM study delivery
+
+`sdtm_pilot/` runs a whole CDISC SDTM delivery (22 domains, 295K rows) and a 10× phase-3
+version (2.9M rows, Windows-1252 CSVs in a zip) through the web interface's API, and checks
+that the puppets join on USUBJID. See [sdtm_pilot/README.md](sdtm_pilot/README.md).
+
 ## Final results
 
 | Dataset | Privacy | Memorization (0.5 = none) | Fidelity | Notes |
