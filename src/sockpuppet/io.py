@@ -8,8 +8,11 @@ Arrow-backed pandas strings, which are compact and fast to process.
 
 from __future__ import annotations
 
+import codecs
 import csv
 import gzip
+import zlib
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +42,8 @@ FORMATS = {
     ".ipc": "feather",
     ".jsonl": "jsonl",
     ".ndjson": "jsonl",
+    ".xpt": "sas",  # read only: SAS transport (CDISC SDTM/ADaM deliveries) and SAS datasets
+    ".sas7bdat": "sas",
 }
 
 
@@ -60,14 +65,54 @@ def detect_format(path: str | Path, reading: bool = False) -> str:
     return fmt
 
 
+def _is_gzip(path: Path) -> bool:
+    with open(path, "rb") as f:
+        return f.read(2) == b"\x1f\x8b"  # by content: some gzipped files have no .gz suffix
+
+
+def _open_bytes(path: Path):
+    return gzip.open(path, "rb") if _is_gzip(path) else open(path, "rb")
+
+
+UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")  # Excel's "Unicode Text" export is UTF-16 with a byte-order mark
+
+
 def _looks_like_text(path: Path) -> bool:
     try:
-        with (gzip.open(path, "rb") if path.suffix.lower() == ".gz" else open(path, "rb")) as f:
+        with _open_bytes(path) as f:
             head = f.read(64 * 1024)
-        head.decode("utf-8")
-        return b"\0" not in head
-    except (OSError, UnicodeDecodeError):
+        if head.startswith(UTF16_BOMS):
+            head = head.decode("utf-16", errors="replace").encode("utf-8")
+        return b"\0" not in head and not head.lstrip().startswith(b"<")  # XML/HTML isn't a table
+    except OSError:
         return False
+
+
+def _decodes(path: Path, encoding: str) -> bool:
+    decoder = codecs.getincrementaldecoder(encoding)()
+    try:
+        with _open_bytes(path) as f:
+            while chunk := f.read(1 << 24):
+                decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+@lru_cache(maxsize=64)
+def _encoding_of(path: str, mtime: float, size: int) -> str:
+    """UTF-8 when the whole file decodes as UTF-8; otherwise Windows-1252, then Latin-1
+    (SAS and Excel exports from European studies often carry accents in these)."""
+    with _open_bytes(Path(path)) as f:
+        if f.read(2) in UTF16_BOMS:
+            return "utf-16"
+    return next(e for e in ("utf-8", "cp1252", "latin-1") if e == "latin-1" or _decodes(Path(path), e))
+
+
+def text_encoding(path: Path) -> str:
+    st = path.stat()
+    return _encoding_of(str(path), st.st_mtime, st.st_size)
 
 
 def _dedupe(names: list[str]) -> list[str]:
@@ -93,7 +138,9 @@ def _is_number(field: str) -> bool:
 
 
 def _open_text(path: Path):
-    return gzip.open(path, "rt", newline="") if path.suffix.lower() == ".gz" else open(path, newline="")
+    enc = text_encoding(path)
+    enc = "utf-8-sig" if enc == "utf-8" else enc  # drop a byte-order mark from the header
+    return gzip.open(path, "rt", newline="", encoding=enc) if _is_gzip(path) else open(path, newline="", encoding=enc)
 
 
 def _header(path: Path, sep: str, skip: int = 0) -> list[str]:
@@ -106,10 +153,22 @@ def _header(path: Path, sep: str, skip: int = 0) -> list[str]:
 def _sniff_sep(path: Path) -> str:
     with _open_text(path) as f:
         sample = f.read(64 * 1024)
-    try:
-        return csv.Sniffer().sniff(sample, delimiters=",\t;|").delimiter
-    except csv.Error:
-        return ","
+    lines = sample.splitlines()
+    if len(sample) == 64 * 1024 and len(lines) > 1:
+        lines = lines[:-1]  # the last line may be cut off
+    lines = [line for line in lines[:200] if line.strip()]
+    best, best_score = ",", None
+    for priority, sep in enumerate(",\t;|"):
+        # The delimiter that splits every line into the same number (> 1) of fields wins;
+        # csv.Sniffer is fooled by decimal commas in semicolon files ("70,5;1,80").
+        counts = [len(row) for row in csv.reader(lines, delimiter=sep)]
+        if not counts:
+            continue
+        mode = max(set(counts), key=counts.count)
+        score = (mode > 1, counts.count(mode) / len(counts), -priority)
+        if best_score is None or score > best_score:
+            best, best_score = sep, score
+    return best
 
 
 def _clean(arr: pa.ChunkedArray) -> pa.ChunkedArray:
@@ -144,7 +203,7 @@ def read_table(path: str | Path) -> pd.DataFrame:
                               "need a dedicated model. Export the variant annotations as a table instead.")
     fmt = detect_format(path, reading=True)
     if fmt in ("csv", "tsv", "txt"):
-        sep = {"csv": ",", "tsv": "\t"}.get(fmt) or _sniff_sep(path)
+        sep = "\t" if fmt == "tsv" else _sniff_sep(path)  # .csv too: European Excel writes ";"
         skip, header_line = _comment_lines(path, sep)
         names = [n.strip() for n in (header_line if header_line is not None else _header(path, sep, skip))]
         # A first row of only numbers (and missing markers) is data, not a header (UCI-style files).
@@ -152,7 +211,7 @@ def read_table(path: str | Path) -> pd.DataFrame:
         names = [f"column_{i + 1}" for i in range(len(names))] if headerless else _dedupe(names)
         table = pacsv.read_csv(
             path,
-            read_options=pacsv.ReadOptions(block_size=1 << 24, column_names=names,
+            read_options=pacsv.ReadOptions(block_size=1 << 24, column_names=names, encoding=text_encoding(path),
                                            skip_rows=skip + (0 if headerless or header_line is not None else 1)),
             parse_options=pacsv.ParseOptions(delimiter=sep),
             convert_options=pacsv.ConvertOptions(
@@ -163,17 +222,10 @@ def read_table(path: str | Path) -> pd.DataFrame:
             ),
         )
     elif fmt == "xlsx":
-        df = pd.read_excel(path, na_values=NA_VALUES, keep_default_na=False)
-        cols = {}
-        for name in df.columns:  # dates stay timestamps (stringified below); everything else text
-            c = df[name]
-            if pd.api.types.is_datetime64_any_dtype(c):
-                cols[str(name)] = pa.array(c.to_numpy("datetime64[s]"), mask=c.isna().to_numpy())
-            else:
-                text = [None if pd.isna(v) else (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
-                        for v in c]
-                cols[str(name)] = pa.array(text, pa.string())
-        table = pa.table(cols)
+        table = _pandas_table(pd.read_excel(path, na_values=NA_VALUES, keep_default_na=False))
+    elif fmt == "sas":
+        df = pd.read_sas(path, format="xport" if path.suffix.lower() == ".xpt" else "sas7bdat", encoding=None)
+        table = _pandas_table(df)
     elif fmt == "feather":
         import pyarrow.feather as feather
 
@@ -185,6 +237,32 @@ def read_table(path: str | Path) -> pd.DataFrame:
     else:
         table = pq.read_table(path)
     return _to_frame(table)
+
+
+def _text_cell(v) -> str | None:
+    if v is None or (not isinstance(v, (str, bytes)) and pd.isna(v)):
+        return None
+    if isinstance(v, bytes):  # SAS character values: UTF-8 if they decode, else Windows-1252
+        try:
+            v = v.decode("utf-8")
+        except UnicodeDecodeError:
+            v = v.decode("cp1252", errors="replace")
+        return v.rstrip() or None
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))  # 63.0 in Excel or SAS is the integer 63
+    return str(v)
+
+
+def _pandas_table(df: pd.DataFrame) -> pa.Table:
+    """A frame read by pandas (Excel, SAS) -> Arrow text columns; dates stay timestamps (stringified later)."""
+    cols = {}
+    for name in df.columns:
+        c = df[name]
+        if pd.api.types.is_datetime64_any_dtype(c):
+            cols[str(name)] = pa.array(c.to_numpy("datetime64[s]"), mask=c.isna().to_numpy())
+        else:
+            cols[str(name)] = pa.array([_text_cell(v) for v in c], pa.string())
+    return pa.table(cols)
 
 
 def _comment_lines(path: Path, sep: str) -> tuple[int, list[str] | None]:

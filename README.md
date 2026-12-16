@@ -60,7 +60,8 @@ exporting or importing the settings as JSON.
 
 | kind | read | write |
 |---|---|---|
-| tables | CSV, TSV, TXT (delimiter sniffed, `##` comment lines skipped, `#header` lines used), optionally gzipped; XLSX; Parquet; Feather/Arrow IPC; JSON lines; MAF | the same |
+| tables | CSV, TSV, TXT (delimiter sniffed, `##` comment lines skipped, `#header` lines used; UTF-8, or Windows-1252/Latin-1 when that's what the file is), optionally gzipped; XLSX; Parquet; Feather/Arrow IPC; JSON lines; MAF | the same |
+| SAS | SAS transport `.xpt` (CDISC SDTM/ADaM deliveries) and `.sas7bdat` | read only; puppets are written as CSV (or another table format) |
 | expression | GCT 1.2/1.3; GEO series matrix (`!Sample_` metadata becomes the sample table; a metadata-only file opens as a table); featureCounts | the same |
 | single cell | 10x Matrix Market (folder, `.zip` or `.tar.gz`, v2 and v3); 10x HDF5 (v2, v3); AnnData `.h5ad` (dense, CSR, CSC; categorical and nullable columns); Loom | the same |
 | per-sample files | HTSeq-count, Salmon `quant.sf`, kallisto `abundance.tsv`, RSEM `.results`, merged into one matrix (several files or one archive) | a zip of per-sample files |

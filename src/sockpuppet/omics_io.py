@@ -95,7 +95,11 @@ class OmicsData:
 # --- helpers -------------------------------------------------------------------
 
 def _open_text(path: Path):
-    return io.TextIOWrapper(gzip.open(path), encoding="utf-8") if _is_gz(path) else open(path, encoding="utf-8")
+    from .io import text_encoding  # UTF-8, or Windows-1252/Latin-1 for files that aren't UTF-8
+
+    enc = text_encoding(path)
+    enc = "utf-8-sig" if enc == "utf-8" else enc
+    return io.TextIOWrapper(gzip.open(path), encoding=enc) if _is_gz(path) else open(path, encoding=enc)
 
 
 def _is_gz(path: Path) -> bool:
