@@ -94,6 +94,25 @@ def test_degree_sign_in_windows_1252_anywhere(tmp_path):
     assert ds[0].df["VSORRESU"].iloc[-1] == "°C" and "TEMP_°C" in ds[1].df.columns
 
 
+def test_partial_iso_dates_keep_their_precision(tmp_path):
+    """SDTM --DTC columns mix "2003", "2003-05", "2003-05-14" and "2003-05-14T09:30".
+    The puppet must hold valid dates with about the same mix, not merged categories."""
+    import re
+    from collections import Counter
+    from sockpuppet.datasets import make, save
+    real = ["2003"] * 120 + ["2003-05"] * 80 + [f"2003-05-{d:02d}" for d in range(1, 29)] * 5 + \
+           [f"2004-01-{d:02d}T09:{d:02d}" for d in range(1, 29)] * 2 + [None] * 20
+    pd.DataFrame({"CMTRT": "ASPIRIN", "CMSTDTC": real}).to_csv(tmp_path / "CM.csv", index=False)
+    ds = load(tmp_path / "CM.csv")
+    spec = ds.config.column("CMSTDTC")
+    assert spec.type == "date" and spec.params["date_format"] == "ISO8601"
+    out = save(make(ds, ds.config, KEY), tmp_path / "out.csv", "csv")
+    puppet = pd.read_csv(out, dtype=str)["CMSTDTC"].dropna()
+    assert puppet.str.match(r"^\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2})?)?)?$").all()
+    shapes = Counter(re.sub(r"\d", "9", v) for v in puppet)
+    assert shapes["9999"] > 60 and shapes["9999-99"] > 40 and shapes["9999-99-99"] > 70 and shapes["9999-99-99T99:99"] > 20
+
+
 def test_column_that_is_an_id_in_one_table_only_is_not_a_key(tmp_path):
     """VISIT is unique in the visit list (TV) but a repeated label everywhere else."""
     visits = ["SCREENING", "BASELINE", "WEEK 2", "WEEK 4", "WEEK 8", "WEEK 12"] * 2
@@ -117,6 +136,27 @@ def test_utf16_and_semicolon_files(tmp_path):
     assert list(load(tmp_path / "eu.csv").df.columns) == ["Gewicht", "Größe"]
     (tmp_path / "plain.csv").write_text('id,note\n1,"a; b; c"\n2,"d; e"\n3,x\n')
     assert list(load(tmp_path / "plain.csv").df.columns) == ["id", "note"]
+
+
+def test_partial_dates_with_keep_generalize_tz_and_binary_outputs(tmp_path):
+    from sockpuppet.datasets import make, save
+    real = ["2003", "2003-05", "2003-05-14", "2003-05-14T09:30:15.123", "2003-05-14T09:30+01:00"] * 12
+    pd.DataFrame({"D": real}).to_csv(tmp_path / "d.csv", index=False)
+    ds = load(tmp_path / "d.csv")
+    spec = ds.config.column("D")
+    assert spec.type == "date" and spec.params["date_format"] == "ISO8601"
+    assert set(spec.params["iso_precision"]) == {"4", "7", "10", "16", "19"}
+    spec.action = "keep"  # values as written, not "2003" turned into a full date
+    kept = pd.read_csv(save(make(ds, ds.config, KEY), tmp_path / "k.csv", "csv"), dtype=str)["D"]
+    assert set(kept) <= set(real)
+    spec.action, spec.params["granularity"] = "generalize", "month"
+    coarse = pd.read_csv(save(make(ds, ds.config, KEY), tmp_path / "g.csv", "csv"), dtype=str)["D"]
+    assert set(coarse) == {"2003", "2003-05"}
+    spec.action = "synthesize"
+    for fmt in ("parquet", "xlsx"):
+        out = save(make(ds, ds.config, KEY), tmp_path / f"s.{fmt}", fmt)
+        back = pd.read_parquet(out)["D"] if fmt == "parquet" else pd.read_excel(out, dtype=str)["D"]
+        assert back.dropna().astype(str).str.match(r"^\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2}(:\d{2})?)?)?)?$").all(), fmt
 
 
 def test_ids_written_as_floats_still_join(tmp_path):
@@ -155,3 +195,12 @@ def test_small_table_converted_to_omics_starts_at_shape(tmp_path):
     df = pd.DataFrame({"gene": [f"G{i}" for i in range(200)], **{f"s{j}": rng.poisson(20, 200) for j in range(8)}})
     df.to_csv(tmp_path / "m.csv", index=False)
     assert as_omics(load(tmp_path / "m.csv"), "rows").config.fidelity == "shape"
+
+
+def test_partial_dates_in_chunked_columns():
+    """Big files arrive as several Arrow chunks; the phase-3 run failed on them."""
+    import pyarrow as pa
+    from sockpuppet.infer import iso_lengths, to_datetime
+    s = pd.Series(pd.arrays.ArrowStringArray(pa.chunked_array([["2003", "2003-05"], ["2003-05-14T09:30+01:00", None]])))
+    assert iso_lengths(s).tolist() == [4, 7, 16, 0]
+    assert to_datetime(s, "ISO8601").notna().tolist() == [True, True, True, False]

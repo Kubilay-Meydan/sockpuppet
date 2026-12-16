@@ -206,8 +206,34 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
     return specs
 
 
+# ISO 8601 with mixed precision, as SDTM --DTC columns hold it: "2003", "2003-05",
+# "2003-05-14", "2003-05-14T09:30". Each value keeps its own precision; for modeling,
+# the missing parts are filled with the middle of the period.
+ISO8601 = "ISO8601"
+ISO_RE = r"^\d{4}(-\d{2}(-\d{2}(T\d{2}(:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?)?)?$"
+ISO_PART = r"^\d{4}(?:-\d{2}(?:-\d{2}(?:T\d{2}(?::\d{2}(?::\d{2})?)?)?)?)?"  # the part kept: fractions and time zones are dropped
+ISO_FILL = {4: "-07-02T00:00:00", 7: "-15T00:00:00", 10: "T00:00:00", 13: ":00:00", 16: ":00", 19: ""}
+
+
+def iso_lengths(s: pd.Series) -> np.ndarray:
+    """Precision of each ISO 8601 value as the length of its date-time part (4, 7, 10, 13,
+    16 or 19; fractions of a second and time zones don't count); 0 if missing or not ISO."""
+    arr = pa.array(s, type=pa.string(), from_pandas=True)
+    part = pc.struct_field(pc.extract_regex(arr, f"(?P<p>{ISO_PART[1:]})"), "p") if len(arr) else arr
+    n = np.asarray(pc.utf8_length(part).to_numpy(zero_copy_only=False), dtype=float)
+    return np.nan_to_num(n).astype(int)
+
+
 def to_datetime(s: pd.Series, fmt: str | None) -> pd.Series:
     arr = pa.array(s, type=pa.string(), from_pandas=True)
+    if fmt == ISO8601:
+        lengths = iso_lengths(s)
+        lookup = np.array([ISO_FILL.get(n, "") for n in range(20)], dtype=object)
+        fill = pa.array(lookup[np.minimum(lengths, 19)], pa.string())
+        part = pc.struct_field(pc.extract_regex(arr, f"(?P<p>{ISO_PART[1:]})"), "p") if len(arr) else arr
+        full = pc.binary_join_element_wise(part, fill, "")
+        ts = pc.strptime(full, format="%Y-%m-%dT%H:%M:%S", unit="s", error_is_null=True)
+        return pd.Series(ts.to_numpy(zero_copy_only=False), index=s.index).astype("datetime64[s]")
     if fmt:
         ts = pc.strptime(arr, format=fmt, unit="s", error_is_null=True)
         return pd.Series(ts.to_numpy(zero_copy_only=False), index=s.index).astype("datetime64[s]")
@@ -222,6 +248,9 @@ def detect_date_format(vals: pd.Series) -> str | None:
         if to_datetime(sample, fmt).notna().all():
             if to_datetime(vals, fmt).notna().mean() >= 0.99:
                 return fmt
+    iso = vals.str.match(ISO_RE)
+    if iso.mean() >= 0.99 and (vals.str.len() >= 7).any() and to_datetime(vals[iso], ISO8601).notna().mean() >= 0.99:
+        return ISO8601  # mixed precision, or date-times without seconds
     return None
 
 
@@ -268,6 +297,11 @@ def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
         return _spec(name, "gene_id")
 
     date_format = detect_date_format(vals)
+    if date_format == ISO8601:  # keep how often each precision occurs (year only, year-month, date, date-time)
+        n = iso_lengths(vals)
+        levels, counts = np.unique(n[n > 0], return_counts=True)
+        precision = {str(int(k)): round(float(c / counts.sum()), 4) for k, c in zip(levels, counts)}
+        return _spec(name, "date", date_format=ISO8601, iso_precision=precision)
     if date_format:
         return _spec(name, "date", date_format=date_format)
     if vals.str.match(PHONE_RE).mean() >= 0.8 and vals.str.count(r"\d").mean() >= 7:  # after dates: 24.04.2021 isn't a phone

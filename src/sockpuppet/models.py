@@ -37,7 +37,7 @@ import pyarrow.compute as pc
 from scipy.special import ndtr, ndtri
 
 from .config import ColumnSpec
-from .infer import parse_numeric_block, to_datetime, to_float
+from .infer import ISO8601, parse_numeric_block, to_datetime, to_float
 from .pseudonym import fresh_ids
 
 RARE_CATEGORY = "RARE_CATEGORY"
@@ -78,8 +78,8 @@ def parse_floats(s: pd.Series, spec: ColumnSpec, warnings: list[str] | None = No
     if spec.type == "date":
         arr = pa.array(s, type=pa.string(), from_pandas=True)
         fmt = spec.params.get("date_format")
-        ts = pc.strptime(arr, format=fmt, unit="s", error_is_null=True) if fmt else \
-            pa.array(to_datetime(s, None).to_numpy("datetime64[s]"))
+        ts = pc.strptime(arr, format=fmt, unit="s", error_is_null=True) if fmt and fmt != ISO8601 else \
+            pa.array(to_datetime(s, fmt).to_numpy("datetime64[s]"))
         out = pc.cast(ts, pa.int64()).to_numpy(zero_copy_only=False).astype(float)
         bad = (len(arr) - arr.null_count) - (len(ts) - ts.null_count)
         if bad and warnings is not None:
@@ -278,7 +278,9 @@ class NumericModel(ColumnModel):
             if spec.type == "continuous":
                 out[spec.name] = pd.Series(np.round(col, spec.params.get("decimals", 6)))
             elif spec.type == "date":
-                step = 1 if "%H" in (spec.params.get("date_format") or "") else 86400
+                fmt = spec.params.get("date_format") or ""
+                timed = "%H" in fmt or (fmt == ISO8601 and any(int(n) > 10 for n in spec.params.get("iso_precision", {})))
+                step = 60 if fmt == ISO8601 and timed else 1 if timed else 86400
                 out[spec.name] = pd.Series(pd.to_datetime(np.round(col / step) * step, unit="s"))
             else:
                 out[spec.name] = int_series(np.round(col))

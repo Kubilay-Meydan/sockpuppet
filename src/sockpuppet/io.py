@@ -23,6 +23,7 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
 from .config import ColumnSpec
+from .infer import ISO8601
 
 NA_VALUES = ["", "NA", "N/A", "n/a", "NaN", "nan", "null", "NULL", "None", "#N/A", "?"]
 STRING = pd.StringDtype("pyarrow")
@@ -284,6 +285,19 @@ def _comment_lines(path: Path, sep: str) -> tuple[int, list[str] | None]:
     return skip, None
 
 
+def _iso_text(ts: pa.Array, precision: dict, name: str) -> pa.Array:
+    """ISO 8601 text with mixed precision: each value is cut to a precision drawn with the
+    real column's frequencies ("2003", "2003-05", "2003-05-14", "2003-05-14T09:30")."""
+    levels = np.array([int(k) for k in precision])
+    probs = np.array(list(precision.values()), dtype=float)
+    pick = np.random.default_rng(zlib.crc32(name.encode())).choice(levels, size=len(ts), p=probs / probs.sum())
+    full = pc.strftime(ts, format="%Y-%m-%dT%H:%M:%S")
+    out = full
+    for n in np.unique(pick):  # one vectorized cut per precision
+        out = pc.if_else(pa.array(pick == n), pc.utf8_slice_codeunits(full, 0, int(n)), out)
+    return out
+
+
 def _format_column(col: pd.Series, spec: ColumnSpec | None) -> pa.Array:
     """Typed puppet column -> Arrow strings formatted the way the source wrote them."""
     params = spec.params if spec else {}
@@ -293,6 +307,8 @@ def _format_column(col: pd.Series, spec: ColumnSpec | None) -> pa.Array:
         return pc.take(cats, pa.array(codes, mask=codes < 0))
     if pd.api.types.is_datetime64_any_dtype(col):
         ts = pa.array(col.to_numpy("datetime64[s]"), pa.timestamp("s"), mask=col.isna().to_numpy())
+        if params.get("date_format") == ISO8601:
+            return _iso_text(ts, params.get("iso_precision") or {"10": 1.0}, spec.name if spec else "")
         return pc.strftime(ts, format=params.get("date_format") or "%Y-%m-%d")
     if pd.api.types.is_float_dtype(col):
         values = col.to_numpy(float)
@@ -318,6 +334,14 @@ def write_table(df: pd.DataFrame, path: str | Path, specs: dict[str, ColumnSpec]
     path = Path(path)
     fmt = detect_format(path)
     specs = specs or {}
+    if fmt not in ("csv", "tsv", "txt", "jsonl"):
+        # Mixed-precision ISO dates ("2003", "2003-05-14") can't be one date type: written as text.
+        iso = [name for name, spec in specs.items() if spec and spec.params.get("date_format") == ISO8601
+               and name in df and pd.api.types.is_datetime64_any_dtype(df[name])]
+        if iso:
+            df = df.copy()
+            for name in iso:
+                df[name] = pd.Series(_format_column(df[name], specs[name]).to_pylist(), index=df.index, dtype=STRING)
     if fmt in ("csv", "tsv", "txt"):
         table = pa.table({name: _format_column(df[name], specs.get(name)) for name in df.columns})
         options = pacsv.WriteOptions(delimiter="," if fmt == "csv" else "\t", quoting_style="needed")

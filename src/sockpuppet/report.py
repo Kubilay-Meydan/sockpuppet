@@ -35,7 +35,7 @@ import pandas as pd
 
 from .config import PuppetConfig
 from .engine import apply_missing_codes, generalize, make_puppet
-from .infer import STRING
+from .infer import STRING, to_datetime
 from .models import NUMERIC_KINDS, RARE_CATEGORY, parse_block, parse_floats
 
 EVAL_ROWS = 20_000
@@ -74,8 +74,10 @@ def _real_view(spec, kind: str, s: pd.Series, reference: pd.Series | None = None
     return s.astype(object).where(s.notna(), None).to_numpy(dtype=object)
 
 
-def _puppet_view(kind: str, col: pd.Series) -> np.ndarray:
+def _puppet_view(kind: str, col: pd.Series, spec=None) -> np.ndarray:
     if kind == "num":
+        if spec is not None and spec.type == "date" and not pd.api.types.is_datetime64_any_dtype(col):
+            col = to_datetime(col.astype(object), spec.params.get("date_format"))  # dates kept as written
         if pd.api.types.is_datetime64_any_dtype(col):
             secs = col.to_numpy("datetime64[s]").astype(np.int64).astype(float)
             secs[col.isna().to_numpy()] = np.nan
@@ -101,7 +103,7 @@ def _views(df: pd.DataFrame, specs, side: str, reference: pd.DataFrame | None = 
             ref = reference[spec.name] if reference is not None else None
             out[spec.name] = (kind, _real_view(spec, kind, df[spec.name], ref))
         elif side == "puppet":
-            out[spec.name] = (kind, _puppet_view(kind, df[spec.output_name]))
+            out[spec.name] = (kind, _puppet_view(kind, df[spec.output_name], spec))
     return {spec.name: out[spec.name] for spec, _ in specs}
 
 
