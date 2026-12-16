@@ -190,7 +190,7 @@ def apply_missing_codes(df: pd.DataFrame, config: PuppetConfig, puppet: bool = F
         codes = [str(v) for v in spec.params["missing_values"]]
         numeric_codes = [float(c) for c in codes if _is_float(c)]
         col = df[name]
-        hit = col.astype(object).map(lambda v: not pd.isna(v) and str(v) in codes).astype(bool)
+        hit = col.astype(STRING).isin(codes).fillna(False).astype(bool)  # vectorized: millions of rows
         if numeric_codes:  # "0", "0.0" and 0 all match the code 0
             hit |= pd.to_numeric(col.astype(object), errors="coerce").isin(numeric_codes)
         df[name] = col.mask(hit)
