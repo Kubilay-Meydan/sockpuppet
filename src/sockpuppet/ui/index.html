@@ -110,6 +110,19 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
   padding: 2px 5px; color: var(--ink-2); font-size: 12px; }
 .hrename:hover, .hrename:focus { border-color: var(--line-2); background: #fff; }
 .hrow { display: flex; gap: 4px; }
+.hhow { margin-top: 3px; font-size: 11.5px; color: var(--ink-2); cursor: help; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+.hhow::before { content: "→ "; color: var(--muted); }
+/* side-by-side comparison: two tables with identical column widths, scrolled together */
+.compare { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.panehead { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 4px; }
+table.grid.fixed { table-layout: fixed; }
+.grid.fixed th { min-width: 0; }
+.grid.fixed td { max-width: none; }
+.grid.fixed .hstat, .grid.fixed .hname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: none; }  /* one line each, so both panes' rows line up */
+.grid th.ghost, .grid td.ghost { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 7px); color: var(--muted); }
+.links .skip { color: var(--ink-2); }
+@media (max-width: 900px) { .compare { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
 .hrow select { flex: 1; min-width: 0; border: 1px solid var(--line-2); background: #fff; border-radius: 6px; padding: 3px 4px; font-size: 12px; }
 .hstat { margin-top: 5px; color: var(--muted); font-size: 11.5px; font-family: var(--sans); }
 .chip { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; border: 1px solid var(--line-2); border-radius: 999px;
@@ -245,7 +258,8 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
 .fileitem.on { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--ink); }
 .fileitem .fname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fileitem .fsub { color: var(--muted); font-size: 12px; }
-.fileitem > span:nth-child(2) { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.fileitem .finfo { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.fileitem .kind { flex: none; }
 .kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; border: 1px solid var(--line-2); border-radius: 999px;
   padding: 0 6px; color: var(--ink-2); flex: none; }
 .links { border: 1px dashed var(--line-2); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
@@ -314,7 +328,7 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
       <span class="spacer"></span>
       <input class="mini" id="find" placeholder="Find column" aria-label="Find column" list="colnames" style="width:170px">
       <datalist id="colnames"></datalist>
-      <div class="seg" id="view" hidden><button data-v="real" class="on">Real</button><button data-v="puppet">Puppet</button></div>
+      <div class="seg" id="view" hidden><button data-v="real" class="on">Real</button><button data-v="puppet">Puppet</button><button data-v="compare" title="Real and puppet next to each other, scrolling together">Side by side</button></div>
       <button class="btn ghost small" id="addfiles" title="Add files and link them">Add files</button>
       <button class="btn ghost small" id="newfile">New file</button>
     </div>
@@ -370,7 +384,11 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
         <div class="tabs" id="otabs" hidden role="tablist">
           <button data-t="samples" class="on" role="tab">Samples</button><button data-t="features" role="tab">Features</button><button data-t="info" role="tab">Sample table</button>
         </div>
-        <div class="gridwrap"><table class="grid" id="grid"></table></div>
+        <div class="gridwrap" id="wrapmain"><table class="grid" id="grid"></table></div>
+        <div class="compare" id="compare" hidden>
+          <div class="pane"><div class="panehead">Real</div><div class="gridwrap" id="wrapA"><table class="grid fixed" id="gridA"></table></div></div>
+          <div class="pane"><div class="panehead">Puppet</div><div class="gridwrap" id="wrapB"><table class="grid fixed" id="gridB"></table></div></div>
+        </div>
         <div class="hint" id="gridnote"></div>
       </div>
     </div>
@@ -549,7 +567,8 @@ const TIPS = {
     "Change a column's type or action right in its header. Tick several columns to change them together.",
     "Shape keeps only the structure, Marginals makes each column realistic, Joint also keeps relationships between columns. More realism, more to leak.",
     "Keep copies real values (shuffled per column). I'll flag it in the report, so use it for things like gene IDs, not people.",
-    "After I make the puppet, flip Real/Puppet at the top to compare, and open the full report for charts.",
+    "After I make the puppet, Side by side (top right) shows real and puppet next to each other, scrolling together.",
+    "Not sure what happens to a column? The grey line under its action says it; hover it for the full story.",
     "Omics files: the samples are what I protect. Set groups to keep condition differences; with few samples, stay at Shape.",
     "Drop several files at once, or a folder, and I'll link them by their sample names so the puppets still join.",
     "The menu (top right) changes with what's open: conversions, group helpers, and exporting your settings.",
@@ -807,18 +826,28 @@ function selectDataset(i) {
   render();
 }
 
+function skippedText() {
+  const sk = (SESSION && SESSION.skipped) || [];
+  if (!sk.length) return "";
+  const list = sk.slice(0, 4).map(([n, why]) => `${n} (${why})`).join(", ");
+  return `I left out ${list}${sk.length > 4 ? ` and ${sk.length - 4} more` : ""}. The rest are open.`;
+}
 function introduce() {
   if (isBundle()) {
-    const kinds = datasets().map((d) => d.kind);
-    let text = `${plural(datasets().length, "file")}: ${kinds.filter((k) => k === "table").length} table(s) and `
-      + `${kinds.filter((k) => k === "omics").length} omics matri${kinds.filter((k) => k === "omics").length === 1 ? "x" : "ces"}. `;
-    text += SESSION.links.length
-      ? `I linked ${SESSION.links.map((l) => `${datasets()[l.omics].name} to ${datasets()[l.table].name} (${l.matched}/${l.samples} samples)`).join(" and ")}. `
-        + "Linked samples get matching pseudonyms, so the puppets still join. Pick a group column in the link box if you want group differences."
-      : "I didn't find samples they share. If they should link, check that one table lists the sample names.";
+    const tables = datasets().filter((d) => d.kind === "table").length, mats = datasets().length - tables;
+    let text = `${plural(datasets().length, "file")}: `
+      + [tables ? plural(tables, "table") : "", mats ? `${mats} omics matri${mats === 1 ? "x" : "ces"}` : ""].filter(Boolean).join(" and ") + ". ";
+    const keys = SESSION.keys || [];
+    if (keys.length) text += `They share ${keys.map((k) => `${k.column} (${k.values.toLocaleString()} IDs, ${k.tables.length} files)`).join(" and ")}. `
+      + "Each real ID gets the same fake ID in every puppet, so the puppets still join. ";
+    if (SESSION.links.length) text += `I linked ${SESSION.links.map((l) => `${datasets()[l.omics].name} to ${datasets()[l.table].name} (${l.matched}/${l.samples} samples)`).join(" and ")}. `
+      + "Linked samples get matching pseudonyms. Pick a group column in the link box if you want group differences.";
+    else if (mats && !keys.length) text += "I didn't find samples they share. If they should link, check that one table lists the sample names.";
     speak(text);
+    if (skippedText()) speak(skippedText(), { interrupt: false });
     return;
   }
+  if (skippedText()) speak(skippedText(), { interrupt: false });
   if (isOmics()) {
     speak(`${S.name}: ${S.formatLabel}, ${plural(S.rows, "sample")} × ${plural(S.cols, "feature")}${S.sparse ? " (sparse)" : ""}. `
       + "The samples are what I protect; genes and their annotations stay as they are. "
@@ -885,7 +914,7 @@ function renderFiles() {
     const size = d.kind === "omics" ? `${d.rows.toLocaleString()} samples × ${d.cols.toLocaleString()}` : `${d.rows.toLocaleString()} rows × ${d.cols}`;
     return `<button class="fileitem ${d.index === CUR ? "on" : ""}" data-i="${d.index}" title="${esc(d.name)}">
       ${r ? `<span class="dot ${r.privacy.status}" title="Privacy: ${esc(r.privacy.label)}"></span>` : ""}
-      <span><span class="fname">${esc(d.name)}</span><span class="fsub">${esc(d.formatLabel)} · ${size}</span></span>
+      <span class="finfo"><span class="fname">${esc(d.name)}</span><span class="fsub">${esc(d.formatLabel)} · ${size}</span></span>
       <span class="kind">${d.kind}</span></button>`;
   }).join("");
 }
@@ -899,12 +928,16 @@ function renderLinks() {
   const box = $("links");
   box.hidden = !isBundle();
   if (!isBundle()) return;
+  const keys = (SESSION.keys || []).map((k) => `<div class="row"><span>🔗</span><span><b>${esc(k.column)}</b> joins
+      ${k.tables.length === datasets().length ? `all ${k.tables.length} files` : k.tables.map((i) => `<b>${esc(datasets()[i].name)}</b>`).join(", ")}</span>
+      <span class="hint">${k.values.toLocaleString()} IDs · same fake ID in every puppet</span></div>`).join("");
+  const skipped = (SESSION.skipped || []).map(([n, why]) => `<div class="row skip"><span>⊘</span><span><b>${esc(n)}</b> left out: ${esc(why)}</span></div>`).join("");
   if (!SESSION.links.length) {
-    box.innerHTML = `<span class="hint">No shared samples found between these files. To link them, one table needs a column with the sample names.</span>`;
+    box.innerHTML = keys + skipped + (keys ? "" : `<span class="hint">No shared IDs or samples found between these files. To link them, the tables need a common ID column (same name), or one table needs a column with the sample names.</span>`);
     return;
   }
   const candidates = [...new Set(SESSION.links.flatMap((l) => l.groupCandidates))];
-  box.innerHTML = SESSION.links.map((l) => `<div class="row"><span>🔗</span><span><b>${esc(datasets()[l.omics].name)}</b> samples ↔
+  box.innerHTML = keys + skipped + SESSION.links.map((l) => `<div class="row"><span>🔗</span><span><b>${esc(datasets()[l.omics].name)}</b> samples ↔
       <b>${esc(datasets()[l.table].name)}</b> · ${esc(l.column)}</span><span class="hint">${l.matched}/${l.samples} matched</span></div>`).join("")
     + `<div class="row"><label class="field">Sample groups for the matrices from
         <select id="bgroup" class="mini"><option value="">no groups</option>${candidates.map((c) => `<option ${c === GROUP_COLUMN ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
@@ -1088,6 +1121,34 @@ const ACTION_SAY = {
   keep: "Keep: real values, shuffled within the column. I'll flag it in the report.",
   drop: "Drop: the column won't be in the puppet at all.",
 };
+// What happens to a column, by type and action: [short line under the header, full explanation].
+function howOf(spec) {
+  const shape = S && S.config.fidelity === "shape";
+  const t = spec.type, a = spec.action;
+  const numeric = ["integer", "count", "continuous"].includes(t);
+  if (a === "drop") return ["not in the puppet", "Drop: the column won't be in the puppet at all."];
+  if (a === "generalize") return ["real values, coarsened", ACTION_SAY.generalize];
+  if (t === "categorical") {
+    if (a === "synthesize") return [shape ? "labels kept · drawn evenly" : "labels kept · drawn by frequency",
+      "Synthesize, for categories: I keep the real labels (e.g. Placebo, Xanomeline) and how often each one appears. "
+      + (shape ? "At Shape level every puppet row gets a label drawn with equal chances. " : "Every puppet row gets a label drawn with those frequencies, so the proportions look real. ")
+      + "Nothing is shuffled row by row, and at Joint level the label also follows the related columns. Labels seen fewer than 3 times are merged into RARE_CATEGORY, so rare ones can't point to a person."];
+    if (a === "pseudonymize") return ["labels replaced by fakes", "Pseudonymize, for categories: every label becomes a fake of the same shape, the same fake each time, so groups and joins still work but the real labels are gone."];
+    if (a === "keep") return ["real labels, shuffled", ACTION_SAY.keep];
+  }
+  if (t === "id") {
+    if (a === "pseudonymize") return ["fake IDs, same in every file", ACTION_SAY.pseudonymize];
+    if (a === "synthesize") return ["fresh IDs, same format", "Synthesize, for IDs: brand-new IDs in the same format, unrelated to the real ones. Joins with other files won't work; use pseudonymize for that."];
+  }
+  if (a === "synthesize") {
+    if (numeric) return [shape ? "new values, evenly in range" : "new values from the distribution",
+      "Synthesize, for numbers: new values drawn from the column's distribution (its quantiles plus a little noise), kept within the 1st–99th percentile so outliers never appear. At Shape level, evenly within the range."];
+    if (t === "date") return [shape ? "new dates, evenly in range" : "new dates from the distribution", "Synthesize, for dates: new dates drawn from the column's distribution and written in the same format."];
+    if (t === "text") return ["placeholder words", "Synthesize, for free text: placeholder words of similar length. None of the real text is used."];
+  }
+  if (a === "keep") return ["real values, shuffled", ACTION_SAY.keep];
+  return [a, ACTION_SAY[a] || ""];
+}
 const selected = new Set();
 function specOf(name) { return S.config.columns.find((c) => c.name === name); }
 // Safest first; keep and drop last.
@@ -1099,6 +1160,10 @@ function allowedFor(type) {
 
 function renderGrid() {
   if (!S) return;
+  const compare = VIEW === "compare" && !!RESULT;
+  $("compare").hidden = !compare;
+  $("wrapmain").hidden = compare;
+  if (compare) return renderCompare();
   if (!isOmics()) return renderColumns(VIEW === "puppet" && RESULT ? RESULT.preview : S.preview, S.stats, VIEW === "puppet" && RESULT, S.rows);
   if (VIEW === "puppet" && RESULT) return renderMatrix(RESULT.preview, `Puppet: first ${RESULT.preview.rows.length} features of ${plural(RESULT.rows, "sample")}.`);
   if (TAB === "features") return renderMatrix(S.featurePreview, `First ${S.featurePreview.rows.length} features of ${plural(S.cols, "feature")}; annotation columns are kept as they are.`);
@@ -1129,7 +1194,8 @@ function renderColumns(data, stats, puppetView, totalRows, noteTail = "") {
           <span title="${esc(name)}">${esc(name)}</span></label>
         <input class="hrename" placeholder="rename…" value="${esc(spec.rename_to || "")}" aria-label="New name for ${esc(name)}">
         <div class="hrow"><select class="htype" aria-label="Type">${types}</select>
-          <select class="haction" aria-label="Action">${actions}</select></div>
+          <select class="haction" aria-label="Action" title="${esc(howOf(spec)[1])}">${actions}</select></div>
+        <div class="hhow" title="${esc(howOf(spec)[1])}">${esc(howOf(spec)[0])}</div>
         <div class="hstat">${(st.missing * 100).toFixed(st.missing && st.missing < 0.01 ? 1 : 0)}% missing · ${st.unique.toLocaleString()} unique</div>
         ${codes.map((c) => `<span class="chip" title="Treated as missing and written back as-is">${esc(c)} = missing<button class="uncode" data-code="${esc(c)}" aria-label="Not a missing code">×</button></span>`).join("")}
       </th>`;
@@ -1145,6 +1211,75 @@ function renderColumns(data, stats, puppetView, totalRows, noteTail = "") {
     + (!isOmics() && S.cols > shownCols ? ` and ${shownCols} of ${S.cols.toLocaleString()} columns` : "")
     + (puppetView ? " of the puppet." : `. Columns: tick to select, type and action below each name.${noteTail}`);
   updateBulk();
+}
+
+/* Side by side: the real and puppet previews with the same columns in the same order and
+   the same widths, so the two panes can scroll together pixel for pixel. A column missing
+   on one side (dropped, or not in the preview) keeps its place as a hatched gap. */
+function compareColumns() {
+  const pup = RESULT.preview.columns;
+  if (isOmics()) {  // annotation columns, then puppet sample k next to real sample k
+    const real = S.featurePreview.columns, n = Math.max(real.length, pup.length);
+    return Array.from({ length: n }, (_, i) => ({ j: i < real.length ? i : null, k: i < pup.length ? i : null,
+      real: real[i], out: pup[i], note: i < (S.featurePreview.annotationCols || 0) ? "feature annotation" : "sample" }));
+  }
+  const used = new Set();
+  const cols = S.preview.columns.map((name, j) => {
+    const spec = specOf(name), out = spec ? spec.rename_to || name : name, k = pup.indexOf(out);
+    if (k >= 0) used.add(k);
+    return { j, k: k >= 0 ? k : null, real: name, out, spec,
+      note: spec ? `${spec.type} · ${spec.action}` : "", pnote: k < 0 ? (spec && spec.action === "drop" ? "dropped" : "not in the preview")
+        : out !== name ? `renamed from ${name}` : spec ? howOf(spec)[0] : "" };
+  });
+  pup.forEach((out, k) => { if (!used.has(k)) cols.push({ j: null, k, real: out, out, note: "only in the puppet", pnote: "" }); });
+  return cols;
+}
+function renderCompare() {
+  const cols = compareColumns();
+  const widths = cols.map((c) => Math.min(240, Math.max(110, 8 * Math.max(String(c.real || "").length, String(c.out || "").length) + 36)));
+  const total = 44 + widths.reduce((a, b) => a + b, 0);
+  const colgroup = `<colgroup><col style="width:44px">${widths.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>`;
+  const cell = (v, j, annot) => v === null || v === undefined ? `<td class="na">NA</td>`
+    : `<td class="${isOmics() && !annot ? "num" : ""}" title="${esc(v)}">${isOmics() && !annot ? fmtNum(v) : esc(v)}</td>`;
+  const side = (data, key, labelOf, noteOf) => {
+    const head = `<thead><tr><th class="rowno">#</th>` + cols.map((c) => c[key] === null
+      ? `<th class="ghost"><div class="hname"><span>—</span></div><div class="hstat">${esc(key === "k" ? c.pnote : c.note)}</div></th>`
+      : `<th class="${c.spec ? `a-${c.spec.action}` : ""}"><div class="hname"><span title="${esc(labelOf(c))}">${esc(labelOf(c))}</span></div>`
+        + `<div class="hstat">${esc(noteOf(c))}</div></th>`).join("") + "</tr></thead>";
+    const annotCols = isOmics() ? (data.annotationCols || 0) : 0;
+    const body = "<tbody>" + data.rows.map((row, i) => `<tr><td class="rowno">${i + 1}</td>` + cols.map((c) => c[key] === null
+      ? `<td class="ghost"></td>` : cell(row[c[key]], c[key], c[key] < annotCols)).join("") + "</tr>").join("") + "</tbody>";
+    return colgroup + head + body;
+  };
+  const real = isOmics() ? S.featurePreview : S.preview;
+  $("gridA").style.width = $("gridB").style.width = `${total}px`;
+  $("gridA").innerHTML = side(real, "j", (c) => c.real, (c) => c.note);
+  $("gridB").innerHTML = side(RESULT.preview, "k", (c) => c.out, (c) => c.pnote || c.note);
+  $("wrapB").scrollLeft = $("wrapA").scrollLeft; $("wrapB").scrollTop = $("wrapA").scrollTop;
+  $("gridnote").textContent = "Side by side: scroll either table and the other follows. Columns line up by name; a renamed column sits next to its source, a dropped one leaves a hatched gap.";
+  $("bulk").hidden = true;
+}
+// Scroll one pane, the other follows. Only the pane last wheeled, clicked, touched or
+// focused leads, so the follower's own scroll events never push back on it mid-momentum,
+// which is what made two-way syncing jitter; the copy happens once per frame.
+// Hovering a pane also makes it lead (some browsers send nothing when a scrollbar is dragged),
+// but not while a scroll is still running, so momentum that drifts across panes isn't cut off.
+let scrollLead = null, scrollFrame = 0, lastScroll = 0;
+for (const [a, b] of [["wrapA", "wrapB"], ["wrapB", "wrapA"]]) {
+  const lead = () => { scrollLead = a; };
+  for (const ev of ["pointerdown", "wheel", "touchstart", "focusin"]) $(a).addEventListener(ev, lead, { passive: true });
+  $(a).addEventListener("pointerenter", () => { if (performance.now() - lastScroll > 200) lead(); });
+  $(a).addEventListener("scroll", () => {
+    if (scrollLead && scrollLead !== a) return;
+    lastScroll = performance.now();
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const from = $(a), to = $(b);
+      to.scrollLeft = from.scrollLeft;
+      to.scrollTop = from.scrollTop;
+    });
+  }, { passive: true });
 }
 
 function renderMatrix(data, note) {
@@ -1201,7 +1336,7 @@ $("grid").addEventListener("change", (e) => {
     if (!allowedFor(spec.type).includes(spec.action)) spec.action = defaultAction(spec.type);
     speak(`${name} is now ${spec.type}. I set it to ${spec.action}.`);
   }
-  if (e.target.classList.contains("haction")) { spec.action = e.target.value; speak(ACTION_SAY[spec.action]); }
+  if (e.target.classList.contains("haction")) { spec.action = e.target.value; speak(howOf(spec)[1]); }
   renderGrid();
 });
 $("grid").addEventListener("input", (e) => {
@@ -1226,14 +1361,14 @@ $("find").addEventListener("change", (e) => {
   th.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   th.animate([{ boxShadow: "inset 0 0 0 2px #1e1d1b" }, { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1600 });
   const spec = specOf(name);
-  speak(`${name}: ${spec.type}, set to ${spec.action}.`);
+  speak(`${name}: ${spec.type}, set to ${spec.action}. ${howOf(spec)[1]}`);
   e.target.value = "";
 });
 
 /* bulk */
 function updateBulk() {
   const n = selected.size, bulk = $("bulk");
-  bulk.hidden = !n || VIEW === "puppet" || (isOmics() && TAB !== "info");
+  bulk.hidden = !n || VIEW !== "real" || (isOmics() && TAB !== "info");
   if (bulk.hidden) return;
   $("bulkcount").textContent = `${n} column${n > 1 ? "s" : ""} selected`;
   const types = [...selected].map((c) => specOf(c)).filter(Boolean).map((s) => s.type);
@@ -1271,12 +1406,12 @@ $("generate").onclick = async () => {
       for (const d of datasets()) { configs[d.index] = cleanConfig(d.config); formats[d.index] = FORMATS[d.index]; }
       BUNDLE = await api("/api/bundle/generate", { session: SESSION.session, configs, formats, groupColumn: GROUP_COLUMN });
       for (const r of BUNDLE.results) RESULTS[r.index] = r;
-      RESULT = RESULTS[CUR]; VIEW = "puppet";
+      RESULT = RESULTS[CUR]; VIEW = innerWidth >= 1000 ? "compare" : "puppet";
       render(); announceBundle();
     } else {
       speak(`Knitting your puppet at ${S.config.fidelity} level, then testing what it gives away. Big files take a little while.`);
       RESULT = RESULTS[CUR] = await api("/api/generate", { session: SESSION.session, index: CUR, config: cleanConfig(S.config), format: FORMATS[CUR] });
-      VIEW = "puppet";
+      VIEW = innerWidth >= 1000 ? "compare" : "puppet";
       render(); announce(RESULT);
     }
   } catch (err) { speak(err.message, { error: true }); }

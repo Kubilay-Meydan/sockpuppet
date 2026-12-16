@@ -92,6 +92,11 @@ pseudonymized in every table with the same key, so each real ID gets the same fa
 ID in every puppet. A file that can't be read (an empty domain, a `define.xml`) is
 left out with the reason; the others still open.
 
+In the web interface, **Side by side** shows the real and puppet previews next to
+each other with the same columns in the same order and width, scrolling together.
+The grey line under each column's action says what will happen to it (for
+categories: the real labels are kept and drawn by frequency; hover for details).
+
 Personal columns (names of contacts, e-mail addresses, phone numbers, postal
 addresses), common in GEO sample sheets, are typed `id` and pseudonymized,
 never copied as categories.
