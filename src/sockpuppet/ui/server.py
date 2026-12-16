@@ -13,7 +13,9 @@ linked ones (multi-omics: metadata plus matrices).
 from __future__ import annotations
 
 import json
+import os
 import secrets
+import signal
 import shutil
 import tempfile
 import threading
@@ -87,10 +89,37 @@ def _matrix_preview(data, k_samples: int = 8, k_features: int = 30) -> dict:
             "annotationCols": data.features.shape[1]}
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:  # exists, owned by someone else
+        return True
+
+
+def remove_stale_uploads() -> int:
+    """Upload folders of UI servers that are no longer running (closed terminal, killed
+    process): they hold copies of real data, so they go as soon as the next server starts."""
+    removed = 0
+    for folder in Path(tempfile.gettempdir()).glob("sockpuppet-ui-*"):
+        try:
+            pid = int((folder / ".pid").read_text())
+        except (OSError, ValueError):
+            pid = None
+        if pid is None or _alive(pid):  # no owner recorded (older version) or still running: left alone
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        removed += 1
+    return removed
+
+
 class App:
     def __init__(self):
         self.token = secrets.token_urlsafe(24)
         self.tmp = Path(tempfile.mkdtemp(prefix="sockpuppet-ui-"))
+        (self.tmp / ".pid").write_text(str(os.getpid()))
         self.sessions: dict[str, Session] = {}
 
     def close(self):
@@ -469,7 +498,14 @@ def make_handler(app: App, port: int):
 
 
 def serve(port: int = 8765, open_browser: bool = True) -> None:
+    remove_stale_uploads()
     app = App()
+
+    def stop(signum, frame):  # closing the terminal or `kill` cleans up like Ctrl+C
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, stop)
     for candidate in range(port, port + 20):
         try:
             server = ThreadingHTTPServer(("127.0.0.1", candidate), make_handler(app, candidate))
