@@ -18,3 +18,9 @@ dist/
 *.data
 secret.key
 betatest/.home/
+
+# Downloaded study data and puppets stay local (CDISC pilot SDTM delivery in betatest/sdtm_pilot)
+*.xpt
+!tests/fixtures/*.xpt
+betatest/sdtm_pilot/data/
+betatest/sdtm_pilot/out/

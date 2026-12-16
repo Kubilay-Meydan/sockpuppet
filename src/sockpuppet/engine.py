@@ -13,7 +13,7 @@ from scipy.special import ndtr
 
 from .config import ColumnSpec, PuppetConfig
 from .copula import GaussianCopula
-from .infer import infer_table
+from .infer import ISO8601, STRING, infer_table
 from .models import build_models, interval_means, interval_sd, parse_values, repeat_like
 from .pseudonym import Pseudonymizer, fresh_ids
 
@@ -63,6 +63,10 @@ def generalize(s: pd.Series, spec: ColumnSpec, reference: pd.Series | None = Non
     """Coarsen real values: numbers into quantile bins, dates into years or months.
     Bin edges come from `reference` when given (default: `s` itself)."""
     values = parse_values(s, spec)
+    if spec.type == "date" and spec.params.get("date_format") == ISO8601:
+        # Cut the written value, so "2003" stays "2003" at month granularity instead of gaining a month.
+        width = {"year": 4, "month": 7}[spec.params.get("granularity", "year")]
+        return s.astype(object).where(values.notna(), None).map(lambda v: v if v is None else str(v)[:width])
     if spec.type == "date":
         fmt = {"year": "%Y", "month": "%Y-%m"}[spec.params.get("granularity", "year")]
         return values.dt.strftime(fmt).astype(object).where(values.notna(), None)
@@ -186,7 +190,7 @@ def apply_missing_codes(df: pd.DataFrame, config: PuppetConfig, puppet: bool = F
         codes = [str(v) for v in spec.params["missing_values"]]
         numeric_codes = [float(c) for c in codes if _is_float(c)]
         col = df[name]
-        hit = col.astype(object).map(lambda v: not pd.isna(v) and str(v) in codes).astype(bool)
+        hit = col.astype(STRING).isin(codes).fillna(False).astype(bool)  # vectorized: millions of rows
         if numeric_codes:  # "0", "0.0" and 0 all match the code 0
             hit |= pd.to_numeric(col.astype(object), errors="coerce").isin(numeric_codes)
         df[name] = col.mask(hit)
@@ -228,7 +232,9 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
             continue
         rng = column_rng(config.seed, spec.name)
         if spec.action == "keep":
-            typed = parse_values(s, spec, warnings)
+            # Mixed-precision ISO dates are kept as written: parsing would turn "2003" into a full date.
+            iso = spec.type == "date" and spec.params.get("date_format") == ISO8601
+            typed = s.astype(object).where(s.notna(), None) if iso else parse_values(s, spec, warnings)
             col = _fit_length(typed, n, rng, config.shuffle_real_columns,
                               lambda k: typed.iloc[rng.integers(0, len(typed), k)])
             if spec.type not in ("gene_id", "empty"):

@@ -50,6 +50,11 @@ svg .lv-title { font-size: 12px; font-weight: 600; fill: var(--ink); letter-spac
 svg .lv-num { font-family: var(--mono); font-size: 11px; }
 svg .lv-stat { font-family: var(--mono); font-size: 12px; fill: var(--ink); }
 footer { font-size: 13px; max-width: 72ch; }
+.kinds { border-collapse: collapse; font-size: 14px; max-width: 80ch; }
+.kinds th { text-align: left; vertical-align: top; padding: 8px 18px 8px 0; white-space: nowrap; font-weight: 600; }
+.kinds td { padding: 8px 0; color: var(--ink-2); border-top: 1px solid var(--line); }
+.kinds tr:first-child td { border-top: 0; }
+.kinds code { font-family: var(--mono); font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { .play { display: none; } }
 </style>
 </head>
@@ -81,6 +86,18 @@ footer { font-size: 13px; max-width: 72ch; }
     <div class="level-head"><h2>Joint</h2><span class="tag">most realistic</span><button class="play">▶ Play</button></div>
     <p>Same piles, plus how the columns move together (a Gaussian copula). Puppet rows draw age and blood pressure <b>as a pair</b>, so older puppets still tend to have higher pressure. Most useful, and the level the privacy report watches most closely.</p>
     <div class="strip"><svg role="img" aria-label="Joint level: per-column histograms plus their correlation, redrawn as linked pairs"></svg></div>
+  </section>
+
+  <section class="level">
+    <div class="level-head"><h2>What happens to each kind of column</h2></div>
+    <table class="kinds">
+      <tr><th>Categories</th><td>The real labels and how often each appears are kept; every puppet row gets a label drawn with those frequencies (at Shape, with equal chances). Rows are not shuffled. Labels seen fewer than 3 times are merged into <code>RARE_CATEGORY</code>.</td></tr>
+      <tr><th>Numbers</th><td>New values from the column's distribution, kept within the 1st–99th percentile, so outliers never appear.</td></tr>
+      <tr><th>Dates</th><td>New dates from the column's distribution, in the same format.</td></tr>
+      <tr><th>IDs</th><td>Pseudonymized: same format, fake value. One key for every file, so a real ID gets the same fake ID everywhere and tables still join.</td></tr>
+      <tr><th>Free text</th><td>Placeholder words of similar length; none of the real text is used.</td></tr>
+      <tr><th>Missing values</th><td>Missing at the same rate; codes such as 0 or 999 that mean "not measured" are written back as they were.</td></tr>
+    </table>
   </section>
 
   <footer>For omics matrices the levels mean the same thing per gene: shape gives each gene another gene's parameters, marginals keeps each gene's own, and joint adds gene–gene correlation. Under about 100 samples, Sock Puppet starts at shape. The numbers here are a made-up example.</footer>

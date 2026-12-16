@@ -1,4 +1,5 @@
 import http.client
+import io
 import json
 import threading
 from http.server import ThreadingHTTPServer
@@ -231,3 +232,37 @@ def test_levels_page_and_script(server):
     assert status == 200 and b"SockLevels" in js and "javascript" in res.getheader("Content-Type")
     status, index, _ = request(port, "GET", "/")
     assert b'src="/levels.js"' in index and b'data-m="levels"' in index
+
+
+def test_zip_upload_opens_as_a_set_and_reports_skipped(server, tmp_path):
+    import zipfile
+    app, port = server
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("DM.csv", "USUBJID,AGE,ARM\n" + "".join(f"S-{i:03d},{40 + i % 30},{'AB'[i % 2]}\n" for i in range(30)))
+        z.writestr("AE.csv", "USUBJID,AETERM\n" + "".join(f"S-{i % 20:03d},{'XYZ'[i % 3]}\n" for i in range(60)))
+        z.writestr("SE.csv", "USUBJID,SESEQ\n")
+    status, info = upload(port, app, "sdtm.zip", buf.getvalue())
+    assert status == 200 and info["mode"] == "bundle" and len(info["datasets"]) == 2
+    assert info["skipped"] == [["SE.csv", "it has column names but no rows"]]
+    assert info["keys"][0]["column"] == "USUBJID"
+    status, bad = upload(port, app, "notes.xml", b"<?xml version='1.0'?><x/>")
+    assert status == 400 and "/" not in bad["error"].split(":", 1)[1]  # no temporary paths in messages
+
+
+def test_stale_upload_folders_are_removed(tmp_path, monkeypatch):
+    """Upload folders hold copies of real data: a folder whose server is gone (terminal
+    closed, process killed) is removed when the next server starts; a running server's
+    folder, and folders with no owner recorded, are left alone."""
+    import os
+    import tempfile
+    from sockpuppet.ui import server as srv
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    dead, alive, unknown = (tmp_path / f"sockpuppet-ui-{n}" for n in ("dead", "alive", "unknown"))
+    for d in (dead, alive, unknown):
+        d.mkdir()
+        (d / "upload.csv").write_text("a\n1\n")
+    (dead / ".pid").write_text("999999")
+    (alive / ".pid").write_text(str(os.getpid()))
+    assert srv.remove_stale_uploads() == 1
+    assert not dead.exists() and alive.exists() and unknown.exists()

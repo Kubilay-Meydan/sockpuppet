@@ -12,6 +12,8 @@ into one matrix.
 from __future__ import annotations
 
 import tempfile
+import dataclasses
+import shutil
 import zipfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -20,10 +22,10 @@ import pandas as pd
 
 from .config import PuppetConfig
 from .engine import default_config, make_puppet
-from .infer import STRING
+from .infer import STRING, has_id_hint
 from .io import FORMATS as TABLE_FORMATS
-from .io import read_table, write_table
-from .omics import default_omics_config, extract, make_omics_puppet, plan_matrix
+from .io import UnsupportedData, read_table, write_table
+from .omics import SHAPE_BELOW, default_omics_config, extract, make_omics_puppet, plan_matrix
 from .omics_io import (EXTENSIONS, LABELS, OMICS_FORMATS, QUANT_FORMATS, OmicsData, _extract, _find_mtx, merge_samples,
                        read_omics, sniff, to_frame, write_omics)
 from .omics_report import build_omics_report
@@ -84,7 +86,22 @@ def load(path: str | Path, name: str | None = None) -> Dataset:
             return _table(name, df, fmt)
         return Dataset(name, "omics", default_omics_config(data), data=data, source_format=fmt)
     df = read_table(path)
+    if len(df) == 0 or df.shape[1] == 0:
+        raise UnsupportedData("it has column names but no rows" if df.shape[1] else "it is empty")
     return _table(name, df, table_format(path))
+
+
+def unreadable_reason(path: Path, error: Exception) -> str:
+    """Why a file was left out, in plain words and without temporary paths."""
+    if isinstance(error, UnsupportedData):
+        return str(error)
+    suffix = "".join(path.suffixes[-2:]).lower() or "no extension"
+    if suffix.endswith((".xml", ".pdf", ".html", ".htm", ".doc", ".docx", ".json", ".png", ".jpg")):
+        return f"it isn't a data table ({suffix})"
+    text = str(error).replace(str(path), path.name).split("\n")[0]
+    if "unsupported file type" in text:
+        return f"I don't read {suffix} files"
+    return f"I couldn't read it ({type(error).__name__}: {text[:160]})"
 
 
 def _table(name: str, df: pd.DataFrame, source_format: str) -> Dataset:
@@ -141,46 +158,57 @@ def to_table_frame(data: OmicsData) -> pd.DataFrame:
     return frame.rename(columns={"sample": id_name or "sample"})
 
 
-def load_many(paths: list[Path], names: list[str] | None = None) -> list[Dataset]:
-    """Several files (a multi-omics bundle). Archives that aren't 10x matrices are unpacked;
-    per-sample quantification files of one format become one matrix."""
-    names = names or [p.name for p in paths]
-    expanded: list[tuple[Path, str]] = []
-    keep_dirs = []
-    for path, name in zip(paths, names):
-        lower = name.lower()
-        if lower.endswith((".zip", ".tar.gz", ".tgz", ".tar")) and sniff(path) != "mtx":
-            tmp = tempfile.mkdtemp(prefix="sockpuppet-bundle-")
-            keep_dirs.append(tmp)
-            root = _extract(path, Path(tmp))
-            for f in sorted(p for p in root.rglob("*") if p.is_file() and not p.name.startswith(".")):
-                expanded.append((f, str(f.relative_to(root))))
-        else:
-            expanded.append((path, name))
-    # A 10x Matrix Market set (matrix.mtx + features/genes.tsv + barcodes.tsv in one folder) is one dataset.
-    folders = {path.parent for path, _ in expanded if path.name.lower().startswith("matrix.mtx")}
-    mtx_folders = {f for f in folders if _find_mtx(f) == f}
-    grouped = []
-    for path, name in expanded:
-        if path.parent in mtx_folders:
-            if path.name.lower().startswith("matrix.mtx"):
-                grouped.append((path.parent, str(Path(name).parent) or path.parent.name))
-            continue
-        grouped.append((path, name))
-    expanded = grouped
-    quant: dict[str, list[OmicsData]] = {}
-    out: list[Dataset] = []
-    for path, name in expanded:
-        fmt = sniff(path)
-        if fmt in QUANT_FORMATS:
-            quant.setdefault(fmt, []).append(read_omics(path, fmt))
-        else:
-            out.append(load(path, name))
-    for fmt, parts in quant.items():
-        data = merge_samples(parts)
-        out.append(Dataset(f"{LABELS[fmt]} ({len(parts)} samples)", "omics", default_omics_config(data), data=data,
-                           source_format=fmt))
-    return out
+def load_many(paths: list[Path], names: list[str] | None = None,
+              skipped: list[tuple[str, str]] | None = None) -> list[Dataset]:
+    """Several files (a multi-omics bundle, or a set of related tables such as SDTM domains).
+    Archives that aren't 10x matrices are unpacked; per-sample quantification files of one
+    format become one matrix. A file that can't be read is left out and listed in `skipped`
+    as (name, reason), so one empty domain or a define.xml doesn't stop the others."""
+    unpacked: list[str] = []  # archives are unpacked to temp folders, removed once everything is in memory
+    try:
+        names = names or [p.name for p in paths]
+        skipped = skipped if skipped is not None else []
+        expanded: list[tuple[Path, str]] = []
+        for path, name in zip(paths, names):
+            lower = name.lower()
+            if lower.endswith((".zip", ".tar.gz", ".tgz", ".tar")) and sniff(path) != "mtx":
+                tmp = tempfile.mkdtemp(prefix="sockpuppet-bundle-")
+                unpacked.append(tmp)
+                root = _extract(path, Path(tmp))
+                for f in sorted(p for p in root.rglob("*") if p.is_file() and not p.name.startswith(".")):
+                    expanded.append((f, str(f.relative_to(root))))
+            else:
+                expanded.append((path, name))
+        # A 10x Matrix Market set (matrix.mtx + features/genes.tsv + barcodes.tsv in one folder) is one dataset.
+        folders = {path.parent for path, _ in expanded if path.name.lower().startswith("matrix.mtx")}
+        mtx_folders = {f for f in folders if _find_mtx(f) == f}
+        grouped = []
+        for path, name in expanded:
+            if path.parent in mtx_folders:
+                if path.name.lower().startswith("matrix.mtx"):
+                    grouped.append((path.parent, str(Path(name).parent) or path.parent.name))
+                continue
+            grouped.append((path, name))
+        expanded = grouped
+        quant: dict[str, list[OmicsData]] = {}
+        out: list[Dataset] = []
+        for path, name in expanded:
+            try:
+                fmt = sniff(path)
+                if fmt in QUANT_FORMATS:
+                    quant.setdefault(fmt, []).append(read_omics(path, fmt))
+                else:
+                    out.append(load(path, name))
+            except Exception as e:  # noqa: BLE001 - reported per file
+                skipped.append((name, unreadable_reason(path, e)))
+        for fmt, parts in quant.items():
+            data = merge_samples(parts)
+            out.append(Dataset(f"{LABELS[fmt]} ({len(parts)} samples)", "omics", default_omics_config(data), data=data,
+                               source_format=fmt))
+        return out
+    finally:
+        for tmp in unpacked:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 # --- conversions ------------------------------------------------------------------
@@ -205,8 +233,11 @@ def as_omics(ds: Dataset, features_axis: str = "rows") -> Dataset:
     if not matrix:
         raise ValueError("this table has fewer than three numeric columns to treat as samples")
     config.matrix = matrix
+    data = from_frame(ds.df, config, ds.source_format)
+    if len(data.samples) < SHAPE_BELOW:  # as when an omics file is opened: few samples start at Shape
+        config.fidelity = "shape"
     return Dataset(ds.name, "omics", _omics_config_from_table(config, layout),
-                   data=from_frame(ds.df, config, ds.source_format), layout=layout, source_format=ds.source_format)
+                   data=data, layout=layout, source_format=ds.source_format)
 
 
 # --- making and saving ----------------------------------------------------------------
@@ -320,6 +351,38 @@ def match_samples(samples: list[str], values: list[str]) -> dict[str, tuple[int,
     return {s: rk for s, rk in unique.items() if counts[rk[0]] == 1}
 
 
+def _key_text(s: pd.Series) -> pd.Series:
+    """IDs as text, with whole numbers written one way: "1001.0" (pandas writes integer
+    columns with gaps as floats) and "1001" are the same subject."""
+    text = s.astype(STRING)
+    return text.str.replace(r"^(-?\d+)\.0+$", r"\1", regex=True).astype(object).where(text.notna(), None)
+
+
+def shared_ids(datasets: list[Dataset], min_overlap: float = 0.5) -> list[dict]:
+    """ID columns that join tables: the same column name in two or more tables, typed `id`
+    in at least half of them, with overlapping values (SDTM's USUBJID across DM, AE, LB, ...).
+    Pseudonyms come from one key for every file, so a real ID gets the same fake ID in
+    each puppet as long as every table pseudonymizes that column; make_bundle makes sure."""
+    by_name: dict[str, list[int]] = {}
+    for i, ds in enumerate(datasets):
+        if ds.kind == "table":
+            for spec in ds.config.columns:
+                by_name.setdefault(spec.name, []).append(i)
+    keys = []
+    for name, tables in by_name.items():
+        if len(tables) < 2 or not any(datasets[i].config.column(name).type == "id" for i in tables):
+            continue
+        values = {i: set(_key_text(datasets[i].df[name]).dropna().unique()) for i in tables}
+        joined = sorted({i for a in tables for b in tables if a < b and values[a] and values[b] and
+                         len(values[a] & values[b]) >= min_overlap * min(len(values[a]), len(values[b])) for i in (a, b)})
+        ids = sum(datasets[i].config.column(name).type == "id" for i in joined)
+        # Mostly IDs (half will do for an ID-like name such as USUBJID or customer_id): VISIT,
+        # unique only in the visit list, is not a key.
+        if len(joined) >= 2 and (ids * 2 > len(joined) or (ids * 2 == len(joined) and has_id_hint(name))):
+            keys.append({"column": name, "tables": joined, "values": len(set.union(*(values[i] for i in joined)))})
+    return keys
+
+
 def detect_links(datasets: list[Dataset]) -> list[dict]:
     """For each omics dataset, the table column that names its samples (exactly, or as a
     prefix such as GEO's "Sample name: MCL1-LA" for MCL1-LA_BC2CTUACXX_...)."""
@@ -416,8 +479,20 @@ def linked_names(datasets: list[Dataset], link: dict, secret_key: bytes,
     return names, values
 
 
-def make_bundle(datasets: list[Dataset], links: list[dict], group_column: str | None, secret_key: bytes) -> list[Made]:
+def make_bundle(datasets: list[Dataset], links: list[dict], group_column: str | None, secret_key: bytes,
+                keys: list[dict] | None = None) -> list[Made]:
     """Puppets for every dataset, with linked samples consistent across files."""
+    datasets = list(datasets)
+    for key in shared_ids(datasets) if keys is None else keys:
+        for i in key["tables"]:  # the same column pseudonymized the same way everywhere, so joins hold
+            spec = datasets[i].config.column(key["column"])
+            if spec.action != "drop":
+                spec.type, spec.action = "id", "pseudonymize"
+                spec.params.pop("namespace", None)
+                col = datasets[i].df[key["column"]]
+                same = _key_text(col)
+                if not same.equals(col.astype(object).where(col.notna(), None)):  # "1001.0" -> "1001" before pseudonyms
+                    datasets[i] = dataclasses.replace(datasets[i], df=datasets[i].df.assign(**{key["column"]: same.astype(STRING)}))
     overrides: dict[int, list] = {}
     for link in links:
         group = group_column if group_column in datasets[link["table"]].df.columns else None

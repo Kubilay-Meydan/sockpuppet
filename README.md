@@ -60,7 +60,8 @@ exporting or importing the settings as JSON.
 
 | kind | read | write |
 |---|---|---|
-| tables | CSV, TSV, TXT (delimiter sniffed, `##` comment lines skipped, `#header` lines used), optionally gzipped; XLSX; Parquet; Feather/Arrow IPC; JSON lines; MAF | the same |
+| tables | CSV, TSV, TXT (delimiter sniffed, `##` comment lines skipped, `#header` lines used; UTF-8, or Windows-1252/Latin-1 when that's what the file is), optionally gzipped; XLSX; Parquet; Feather/Arrow IPC; JSON lines; MAF | the same |
+| SAS | SAS transport `.xpt` (CDISC SDTM/ADaM deliveries) and `.sas7bdat` | read only; puppets are written as CSV (or another table format) |
 | expression | GCT 1.2/1.3; GEO series matrix (`!Sample_` metadata becomes the sample table; a metadata-only file opens as a table); featureCounts | the same |
 | single cell | 10x Matrix Market (folder, `.zip` or `.tar.gz`, v2 and v3); 10x HDF5 (v2, v3); AnnData `.h5ad` (dense, CSR, CSC; categorical and nullable columns); Loom | the same |
 | per-sample files | HTSeq-count, Salmon `quant.sf`, kallisto `abundance.tsv`, RSEM `.results`, merged into one matrix (several files or one archive) | a zip of per-sample files |
@@ -83,6 +84,22 @@ That includes every table column repeating the key, such as GEO's `title`
 and `description`. With `--groups COLUMN` the matrix groups come from that
 metadata column, which is kept next to its samples so the files agree. The
 output is one zip with all puppets and a README; reports stay local.
+
+**Sets of related tables** (for example CDISC SDTM domains: DM, AE, LB, VS...)
+open the same way, from several files, a folder or one zip. ID columns that appear
+in several tables with overlapping values (`USUBJID`) are listed as joins and
+pseudonymized in every table with the same key, so each real ID gets the same fake
+ID in every puppet. A file that can't be read (an empty domain, a `define.xml`) is
+left out with the reason; the others still open.
+
+In the web interface, **Side by side** shows the real and puppet previews next to
+each other with the same columns in the same order and width, scrolling together.
+The grey line under each column's action says what will happen to it (for
+categories: the real labels are kept and drawn by frequency; hover for details).
+The fidelity control is a slider from **Safest** (Shape) to **Most realistic**
+(Joint). The level recommended for the file has a dashed ring; its **?** says why
+(Marginals for tables; Shape for omics data under about 100 samples). Hovering a
+level plays a short animation of how it works.
 
 Personal columns (names of contacts, e-mail addresses, phone numbers, postal
 addresses), common in GEO sample sheets, are typed `id` and pseudonymized,

@@ -1,0 +1,378 @@
+{
+ "part": "delivery",
+ "open_s": 9.1,
+ "generate_s": 59,
+ "peak_mb": 1000,
+ "tables": 22,
+ "rows": 294677,
+ "skipped": [
+  [
+   "blankcrf.pdf",
+   "it isn't a data table (.pdf)"
+  ],
+  [
+   "define-v1-updated-html.xsl",
+   "I don't read .xsl files"
+  ],
+  [
+   "define.pdf",
+   "it isn't a data table (.pdf)"
+  ],
+  [
+   "define.xml",
+   "it isn't a data table (.xml)"
+  ]
+ ],
+ "domains": {
+  "AE": {
+   "rows_real": 1191,
+   "rows_puppet": 1191,
+   "privacy": "low risk",
+   "usubjid_in_dm": "225/225",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "CM": {
+   "rows_real": 7510,
+   "rows_puppet": 7510,
+   "privacy": "low risk",
+   "usubjid_in_dm": "229/229",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "DM": {
+   "rows_real": 306,
+   "rows_puppet": 306,
+   "privacy": "review",
+   "usubjid_in_dm": "306/306",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Memorization",
+     "status": "warning",
+     "detail": "55% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits)."
+    },
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID, SUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "DS": {
+   "rows_real": 596,
+   "rows_puppet": 596,
+   "privacy": "low risk",
+   "usubjid_in_dm": "306/306",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "EX": {
+   "rows_real": 591,
+   "rows_puppet": 591,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "LB": {
+   "rows_real": 59580,
+   "rows_puppet": 59580,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "MH": {
+   "rows_real": 1818,
+   "rows_puppet": 1818,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "QS": {
+   "rows_real": 121749,
+   "rows_puppet": 121749,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "RELREC": {
+   "rows_real": 234,
+   "rows_puppet": 234,
+   "privacy": "low risk",
+   "usubjid_in_dm": "95/95",
+   "real_ids_kept": "0",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID, RELID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SC": {
+   "rows_real": 254,
+   "rows_puppet": 254,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SE": {
+   "rows_real": 752,
+   "rows_puppet": 752,
+   "privacy": "low risk",
+   "usubjid_in_dm": "306/306",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SUPPAE": {
+   "rows_real": 1191,
+   "rows_puppet": 1191,
+   "privacy": "review",
+   "usubjid_in_dm": "225/225",
+   "real_ids_kept": "0",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Copies of unique records",
+     "status": "warning",
+     "detail": "2.18% of puppet rows reproduce a one-of-a-kind source record (chance level 1.41%)."
+    },
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SUPPDM": {
+   "rows_real": 1197,
+   "rows_puppet": 1197,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SUPPDS": {
+   "rows_real": 3,
+   "rows_puppet": 3,
+   "privacy": "low risk",
+   "usubjid_in_dm": "3/3",
+   "real_ids_kept": "0",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Holdout test",
+     "status": "info",
+     "detail": "Skipped: too few rows (3) for a holdout test."
+    },
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SUPPLB": {
+   "rows_real": 64403,
+   "rows_puppet": 64403,
+   "privacy": "review",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Copies of unique records",
+     "status": "warning",
+     "detail": "12.58% of puppet rows reproduce a one-of-a-kind source record (chance level 11.21%)."
+    },
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "SV": {
+   "rows_real": 3559,
+   "rows_puppet": 3559,
+   "privacy": "low risk",
+   "usubjid_in_dm": "306/306",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "TA": {
+   "rows_real": 8,
+   "rows_puppet": 8,
+   "privacy": "low risk",
+   "usubjid_in_dm": "\u2013",
+   "real_ids_kept": "\u2013",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Holdout test",
+     "status": "info",
+     "detail": "Skipped: too few rows (8) for a holdout test."
+    }
+   ]
+  },
+  "TE": {
+   "rows_real": 7,
+   "rows_puppet": 7,
+   "privacy": "low risk",
+   "usubjid_in_dm": "\u2013",
+   "real_ids_kept": "\u2013",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Holdout test",
+     "status": "info",
+     "detail": "Skipped: too few rows (7) for a holdout test."
+    }
+   ]
+  },
+  "TI": {
+   "rows_real": 31,
+   "rows_puppet": 31,
+   "privacy": "low risk",
+   "usubjid_in_dm": "\u2013",
+   "real_ids_kept": "\u2013",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "IETESTCD: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "TS": {
+   "rows_real": 33,
+   "rows_puppet": 33,
+   "privacy": "low risk",
+   "usubjid_in_dm": "\u2013",
+   "real_ids_kept": "\u2013",
+   "dates": "\u2013",
+   "checks": []
+  },
+  "TV": {
+   "rows_real": 21,
+   "rows_puppet": 21,
+   "privacy": "review",
+   "usubjid_in_dm": "\u2013",
+   "real_ids_kept": "\u2013",
+   "dates": "\u2013",
+   "checks": [
+    {
+     "name": "Memorization",
+     "status": "warning",
+     "detail": "70% of puppet rows are closer to the rows they were made from than to unseen rows (50% = no memorization; average of 5 random splits)."
+    },
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "VISIT: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  },
+  "VS": {
+   "rows_real": 29643,
+   "rows_puppet": 29643,
+   "privacy": "low risk",
+   "usubjid_in_dm": "254/254",
+   "real_ids_kept": "0",
+   "dates": "yes",
+   "checks": [
+    {
+     "name": "Pseudonymized columns",
+     "status": "info",
+     "detail": "USUBJID: consistent fakes, so puppets of different tables can be joined, by you and by anyone holding both. Reversible only with your local key."
+    }
+   ]
+  }
+ },
+ "seconds_total": 74
+}

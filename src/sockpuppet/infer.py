@@ -44,6 +44,20 @@ EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$"
 PHONE_RE = r"^\+?[\d\s().\-]{7,}$"
 
 
+# Words that end in "id" but aren't identifiers, for the SDTM-style rule below.
+NOT_ID_WORDS = {"acid", "avoid", "covid", "fluid", "hybrid", "humid", "lipid", "liquid", "paid", "rapid", "solid",
+                "steroid", "thyroid", "opioid", "valid", "void", "amyloid", "myeloid", "lymphoid", "colloid"}
+
+
+def has_id_hint(name: str) -> bool:
+    """An identifier-like name: a hint word (patient_id, SampleName) or a CDISC/SAS-style
+    upper-case name ending in ID (SUBJID, SITEID, USUBJID, STUDYID)."""
+    if name_tokens(name) & ID_HINTS:
+        return True
+    s = str(name)
+    return bool(re.fullmatch(r"[A-Z0-9_]{0,10}[A-Z]ID", s)) and s.lower() not in NOT_ID_WORDS
+
+
 def name_tokens(name: str) -> set[str]:
     spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(name))
     return {t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t}
@@ -169,7 +183,7 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
     specs = []
     for j, name in enumerate(names):
         n, uniq = n_obs[j], nunique[j] / max(n_obs[j], 1)
-        id_hint = bool(name_tokens(name) & ID_HINTS)
+        id_hint = has_id_hint(name)
         gene_hint = bool(name_tokens(name) & GENE_HINTS)
         if name_tokens(name) & PII_HINTS:  # postal codes, phone numbers stored as numbers
             specs.append(_spec(name, "id"))
@@ -181,7 +195,7 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
         elif ((id_hint and (uniq >= 0.9 or nunique[j] >= 50)) or (n >= 10 and uniq == 1 and consecutive[j])
               or code_like[j]):
             specs.append(_spec(name, "id"))
-        elif nunique[j] <= 5:
+        elif nunique[j] <= 5 or (id_hint and n >= 10):  # numeric codes (site 701, 702...) are labels, not amounts
             specs.append(_spec(name, "categorical"))
         elif minimum[j] >= 0 and has_zero[j]:
             specs.append(_spec(name, "count"))
@@ -192,8 +206,34 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
     return specs
 
 
+# ISO 8601 with mixed precision, as SDTM --DTC columns hold it: "2003", "2003-05",
+# "2003-05-14", "2003-05-14T09:30". Each value keeps its own precision; for modeling,
+# the missing parts are filled with the middle of the period.
+ISO8601 = "ISO8601"
+ISO_RE = r"^\d{4}(-\d{2}(-\d{2}(T\d{2}(:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}(:?\d{2})?)?)?)?)?$"
+ISO_PART = r"^\d{4}(?:-\d{2}(?:-\d{2}(?:T\d{2}(?::\d{2}(?::\d{2})?)?)?)?)?"  # the part kept: fractions and time zones are dropped
+ISO_FILL = {4: "-07-02T00:00:00", 7: "-15T00:00:00", 10: "T00:00:00", 13: ":00:00", 16: ":00", 19: ""}
+
+
+def iso_lengths(s: pd.Series) -> np.ndarray:
+    """Precision of each ISO 8601 value as the length of its date-time part (4, 7, 10, 13,
+    16 or 19; fractions of a second and time zones don't count); 0 if missing or not ISO."""
+    arr = pa.array(s, type=pa.string(), from_pandas=True)
+    part = pc.struct_field(pc.extract_regex(arr, f"(?P<p>{ISO_PART[1:]})"), "p") if len(arr) else arr
+    n = np.asarray(pc.utf8_length(part).to_numpy(zero_copy_only=False), dtype=float)
+    return np.nan_to_num(n).astype(int)
+
+
 def to_datetime(s: pd.Series, fmt: str | None) -> pd.Series:
     arr = pa.array(s, type=pa.string(), from_pandas=True)
+    if fmt == ISO8601:
+        lengths = iso_lengths(s)
+        lookup = np.array([ISO_FILL.get(n, "") for n in range(20)], dtype=object)
+        fill = pa.array(lookup[np.minimum(lengths, 19)], pa.string())
+        part = pc.struct_field(pc.extract_regex(arr, f"(?P<p>{ISO_PART[1:]})"), "p") if len(arr) else arr
+        full = pc.binary_join_element_wise(part, fill, "")
+        ts = pc.strptime(full, format="%Y-%m-%dT%H:%M:%S", unit="s", error_is_null=True)
+        return pd.Series(ts.to_numpy(zero_copy_only=False), index=s.index).astype("datetime64[s]")
     if fmt:
         ts = pc.strptime(arr, format=fmt, unit="s", error_is_null=True)
         return pd.Series(ts.to_numpy(zero_copy_only=False), index=s.index).astype("datetime64[s]")
@@ -208,6 +248,9 @@ def detect_date_format(vals: pd.Series) -> str | None:
         if to_datetime(sample, fmt).notna().all():
             if to_datetime(vals, fmt).notna().mean() >= 0.99:
                 return fmt
+    iso = vals.str.match(ISO_RE)
+    if iso.mean() >= 0.99 and (vals.str.len() >= 7).any() and to_datetime(vals[iso], ISO8601).notna().mean() >= 0.99:
+        return ISO8601  # mixed precision, or date-times without seconds
     return None
 
 
@@ -240,7 +283,7 @@ def infer_columns(frame: pd.DataFrame) -> list[ColumnSpec]:
 def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
     """Columns that are not all numbers: gene IDs, dates, text, IDs, categories."""
     tokens = name_tokens(name)
-    id_hint = bool(tokens & ID_HINTS)
+    id_hint = has_id_hint(name)
     n = int(s.notna().sum())
     vals = s.dropna().astype(STRING)
     nunique = vals.nunique()
@@ -254,6 +297,11 @@ def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
         return _spec(name, "gene_id")
 
     date_format = detect_date_format(vals)
+    if date_format == ISO8601:  # keep how often each precision occurs (year only, year-month, date, date-time)
+        n = iso_lengths(vals)
+        levels, counts = np.unique(n[n > 0], return_counts=True)
+        precision = {str(int(k)): round(float(c / counts.sum()), 4) for k, c in zip(levels, counts)}
+        return _spec(name, "date", date_format=ISO8601, iso_precision=precision)
     if date_format:
         return _spec(name, "date", date_format=date_format)
     if vals.str.match(PHONE_RE).mean() >= 0.8 and vals.str.count(r"\d").mean() >= 7:  # after dates: 24.04.2021 isn't a phone
