@@ -31,7 +31,7 @@ import numpy as np
 from .. import __version__, keystore
 from ..config import ACTIONS, ALLOWED_ACTIONS, COLUMN_TYPES, ConfigError, PuppetConfig
 from ..datasets import (Dataset, Made, as_omics, as_table, default_output_name, detect_links, group_candidates, load,
-                        load_many, make, make_bundle, output_formats, save, save_bundle)
+                        load_many, make, make_bundle, output_formats, save, save_bundle, shared_ids, unreadable_reason)
 from ..io import UnsupportedData, to_text_frame, write_table
 from ..omics import MODELS, sample_groups
 from ..omics_io import LABELS, OmicsFormatError
@@ -57,6 +57,8 @@ class Session:
     datasets: list[Dataset] = field(default_factory=list)
     files: list[tuple[Path, str]] = field(default_factory=list)   # bundle uploads before opening
     links: list[dict] = field(default_factory=list)
+    keys: list[dict] = field(default_factory=list)      # ID columns shared by tables (USUBJID, ...)
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # files left out, with the reason
     outputs: dict[int, Path] = field(default_factory=dict)
     reports: dict[int, str] = field(default_factory=dict)
     bundle_zip: Path | None = None
@@ -109,12 +111,15 @@ class App:
 
     def describe(self, s: Session) -> dict:
         if s.kind == "dataset":
-            return {"session": s.id, "mode": s.datasets[0].kind, "created": s.created, **self.describe_dataset(s, 0)}
+            return {"session": s.id, "mode": s.datasets[0].kind, "created": s.created,
+                    "skipped": [list(x) for x in s.skipped], **self.describe_dataset(s, 0)}
         links = [{"omics": link["omics"], "table": link["table"], "column": link["column"],
                   "matched": link["matched"], "samples": link["samples"],
                   "groupCandidates": group_candidates(s.datasets, link)} for link in s.links]
+        keys = [{"column": k["column"], "tables": k["tables"], "values": k["values"]} for k in s.keys]
         return {"session": s.id, "mode": "bundle", "name": f"{len(s.datasets)} files",
-                "datasets": [self.describe_dataset(s, i) for i in range(len(s.datasets))], "links": links}
+                "datasets": [self.describe_dataset(s, i) for i in range(len(s.datasets))], "links": links,
+                "keys": keys, "skipped": [list(x) for x in s.skipped]}
 
     def describe_dataset(self, s: Session, i: int) -> dict:
         ds = s.datasets[i]
@@ -209,7 +214,7 @@ class App:
         with s.lock:
             for key, cfg in configs.items():
                 s.datasets[int(key)].config = PuppetConfig.from_dict(cfg)
-            made = make_bundle(s.datasets, s.links, group, keystore.load_secret_key())
+            made = make_bundle(s.datasets, s.links, group, keystore.load_secret_key(), s.keys)
             results, fmts = [], {}
             for i, m in enumerate(made):
                 fmt = formats.get(str(i)) or output_formats(m.dataset)[0][0]
@@ -226,7 +231,7 @@ class App:
             ds = s.datasets[i]
             s.datasets[i] = as_table(ds) if body.get("to") == "table" else as_omics(ds, body.get("axis", "rows"))
             if s.kind == "bundle":
-                s.links = detect_links(s.datasets)
+                s.links, s.keys = detect_links(s.datasets), shared_ids(s.datasets)
         return self.describe(s)
 
 
@@ -372,7 +377,7 @@ def make_handler(app: App, port: int):
                 elif url.path == "/api/remove":
                     with s.lock:
                         s.datasets.pop(int(body["index"]))
-                        s.links = detect_links(s.datasets)
+                        s.links, s.keys = detect_links(s.datasets), shared_ids(s.datasets)
                     self._json(200, app.describe(s))
                 else:
                     self._error(404, "not found")
@@ -414,15 +419,15 @@ def make_handler(app: App, port: int):
                 return self._json(200, {"session": s.id, "files": [n for _, n in s.files]})
             s = app.new_session("dataset")
             path = self._receive(s.folder, name, length)
+            if name.lower().endswith((".zip", ".tar", ".tar.gz", ".tgz")):  # a set of files, or one 10x matrix
+                s.files.append((path, name))
+                return self._open_bundle(s)
             try:
                 ds = load(path, name)
             except Exception as e:  # noqa: BLE001
                 app.sessions.pop(s.id, None)
                 shutil.rmtree(s.folder, ignore_errors=True)
-                return self._error(400, f"I couldn't read {name}: {e}")
-            if ds.rows == 0 or ds.cols == 0:
-                app.sessions.pop(s.id, None)
-                return self._error(400, f"{name} has no rows or no columns")
+                return self._error(400, f"I couldn't read {name}: {unreadable_reason(path, e)}")
             s.datasets = [ds]
             s.files.append((path, name))  # so files added later can join it in a bundle
             self._json(200, app.describe(s))
@@ -430,12 +435,15 @@ def make_handler(app: App, port: int):
         def _open_bundle(self, s: Session):
             try:
                 with s.lock:
-                    s.datasets = load_many([p for p, _ in s.files], [n for _, n in s.files])
-                    s.links = detect_links(s.datasets)
+                    s.skipped = []
+                    s.datasets = load_many([p for p, _ in s.files], [n for _, n in s.files], s.skipped)
+                    s.links, s.keys = detect_links(s.datasets), shared_ids(s.datasets)
             except Exception as e:  # noqa: BLE001
-                return self._error(400, f"I couldn't read one of the files: {e}")
+                return self._error(400, f"I couldn't open these files: {str(e).replace(str(s.folder), '')}")
             if not s.datasets:
-                return self._error(400, "none of these files had data I can read")
+                why = "; ".join(f"{n}: {r}" for n, r in s.skipped[:4])
+                return self._error(400, f"none of these files had data I can read ({why})" if why else
+                                   "none of these files had data I can read")
             # One dataset (e.g. a set of per-sample files merged into one matrix) or several linked ones
             s.kind = "dataset" if len(s.datasets) == 1 else "bundle"
             s.created = False

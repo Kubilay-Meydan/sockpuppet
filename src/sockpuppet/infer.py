@@ -44,6 +44,20 @@ EMAIL_RE = r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$"
 PHONE_RE = r"^\+?[\d\s().\-]{7,}$"
 
 
+# Words that end in "id" but aren't identifiers, for the SDTM-style rule below.
+NOT_ID_WORDS = {"acid", "avoid", "covid", "fluid", "hybrid", "humid", "lipid", "liquid", "paid", "rapid", "solid",
+                "steroid", "thyroid", "opioid", "valid", "void", "amyloid", "myeloid", "lymphoid", "colloid"}
+
+
+def has_id_hint(name: str) -> bool:
+    """An identifier-like name: a hint word (patient_id, SampleName) or a CDISC/SAS-style
+    upper-case name ending in ID (SUBJID, SITEID, USUBJID, STUDYID)."""
+    if name_tokens(name) & ID_HINTS:
+        return True
+    s = str(name)
+    return bool(re.fullmatch(r"[A-Z0-9_]{0,10}[A-Z]ID", s)) and s.lower() not in NOT_ID_WORDS
+
+
 def name_tokens(name: str) -> set[str]:
     spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(name))
     return {t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t}
@@ -169,7 +183,7 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
     specs = []
     for j, name in enumerate(names):
         n, uniq = n_obs[j], nunique[j] / max(n_obs[j], 1)
-        id_hint = bool(name_tokens(name) & ID_HINTS)
+        id_hint = has_id_hint(name)
         gene_hint = bool(name_tokens(name) & GENE_HINTS)
         if name_tokens(name) & PII_HINTS:  # postal codes, phone numbers stored as numbers
             specs.append(_spec(name, "id"))
@@ -181,7 +195,7 @@ def _numeric_specs(names: list[str], values: np.ndarray, decimals: np.ndarray) -
         elif ((id_hint and (uniq >= 0.9 or nunique[j] >= 50)) or (n >= 10 and uniq == 1 and consecutive[j])
               or code_like[j]):
             specs.append(_spec(name, "id"))
-        elif nunique[j] <= 5:
+        elif nunique[j] <= 5 or (id_hint and n >= 10):  # numeric codes (site 701, 702...) are labels, not amounts
             specs.append(_spec(name, "categorical"))
         elif minimum[j] >= 0 and has_zero[j]:
             specs.append(_spec(name, "count"))
@@ -240,7 +254,7 @@ def infer_columns(frame: pd.DataFrame) -> list[ColumnSpec]:
 def _infer_text(s: pd.Series, name: str) -> ColumnSpec:
     """Columns that are not all numbers: gene IDs, dates, text, IDs, categories."""
     tokens = name_tokens(name)
-    id_hint = bool(tokens & ID_HINTS)
+    id_hint = has_id_hint(name)
     n = int(s.notna().sum())
     vals = s.dropna().astype(STRING)
     nunique = vals.nunique()

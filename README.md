@@ -85,6 +85,13 @@ and `description`. With `--groups COLUMN` the matrix groups come from that
 metadata column, which is kept next to its samples so the files agree. The
 output is one zip with all puppets and a README; reports stay local.
 
+**Sets of related tables** (for example CDISC SDTM domains: DM, AE, LB, VS...)
+open the same way, from several files, a folder or one zip. ID columns that appear
+in several tables with overlapping values (`USUBJID`) are listed as joins and
+pseudonymized in every table with the same key, so each real ID gets the same fake
+ID in every puppet. A file that can't be read (an empty domain, a `define.xml`) is
+left out with the reason; the others still open.
+
 Personal columns (names of contacts, e-mail addresses, phone numbers, postal
 addresses), common in GEO sample sheets, are typed `id` and pseudonymized,
 never copied as categories.
