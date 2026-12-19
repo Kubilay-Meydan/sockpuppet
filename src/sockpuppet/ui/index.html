@@ -50,7 +50,8 @@ a.btn { text-decoration: none; display: inline-block; }
 
 /* Stage: everything above Socki */
 #stage { position: fixed; inset: 0 0 calc(var(--socki-h) + 8px) 0; display: flex; flex-direction: column;
-  padding: 20px max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right)); }
+  padding: 20px max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
+  overflow-y: auto; overscroll-behavior: contain; }  /* scrolls only when the tables can't keep their minimum height */
 
 /* Home */
 #home { flex: 1; display: flex; justify-content: center; align-items: flex-start; padding-top: 9vh; }
@@ -282,8 +283,14 @@ table.grid.fixed { table-layout: fixed; }
 .busy { opacity: .6; pointer-events: none; }
 
 /* Workspace layout: optional file list (bundles) + editor */
-.workbody { flex: 1; min-height: 0; display: flex; gap: 12px; }
-.editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.workbody { flex: 1; min-height: auto; display: flex; gap: 12px; }
+.editor { flex: 1; min-width: 0; min-height: auto; display: flex; flex-direction: column; gap: 10px; }
+/* Tables never shrink below a readable height; if the bars and result above take the room, the stage scrolls instead. */
+#work { min-height: auto; }
+#wrapmain, #compare .gridwrap { contain: size; }  /* their rows don't make the page taller: they fill the room and scroll inside */
+#wrapmain { min-height: 240px; }
+#compare { min-height: 300px; }
+@media (max-width: 900px) { #compare { min-height: 520px; } }
 #files { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
 .fileitem { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid var(--line);
   background: var(--surface); border-radius: 10px; padding: 8px 10px; }
@@ -1492,17 +1499,26 @@ $("generate").onclick = async () => {
       BUNDLE = await api("/api/bundle/generate", { session: SESSION.session, configs, formats, groupColumn: GROUP_COLUMN });
       for (const r of BUNDLE.results) RESULTS[r.index] = r;
       RESULT = RESULTS[CUR]; VIEW = innerWidth >= 1000 ? "compare" : "puppet";
-      render(); announceBundle();
+      render(); announceBundle(); showTables();
     } else {
       speak(`Knitting your puppet at ${S.config.fidelity} level, then testing what it gives away. Big files take a little while.`);
       RESULT = RESULTS[CUR] = await api("/api/generate", { session: SESSION.session, index: CUR, config: cleanConfig(S.config), format: FORMATS[CUR] });
       VIEW = innerWidth >= 1000 ? "compare" : "puppet";
-      render(); announce(RESULT);
+      render(); announce(RESULT); showTables();
     }
   } catch (err) { speak(err.message, { error: true }); }
   finally { btn.disabled = false; busy = false; }
 };
 
+function showTables() {  // after making a puppet: if the tables ended up below the fold, scroll them into view
+  requestAnimationFrame(() => {
+    const el = VIEW === "compare" ? $("compare") : $("wrapmain"), stage = $("stage");
+    if (el.hidden || stage.scrollHeight <= stage.clientHeight + 1) return;
+    const r = el.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    const by = Math.min(r.bottom - s.bottom + 8, r.top - s.top - 8);  // bottom into view, but never past the top
+    if (by > 0) stage.scrollTo({ top: stage.scrollTop + by, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
+}
 function renderResult() {
   const r = RESULT;
   const created = SESSION && SESSION.created;
