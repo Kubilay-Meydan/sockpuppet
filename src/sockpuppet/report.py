@@ -122,16 +122,24 @@ def _take(views: dict, idx: np.ndarray) -> dict:
 # --- encoding and nearest neighbours -----------------------------------------
 
 class Encoder:
-    """Rows -> features where each column contributes at most distance 1:
-    numbers as their real-data CDF value (+ a missing flag), categories one-hot
-    scaled by 1/sqrt(2)."""
+    """Rows -> features: numbers as their position among the real values (+ a missing
+    flag), categories one-hot scaled by 1/sqrt(2). Within the real range a column
+    contributes at most distance 1.
+
+    Positions are interpolated between real values and extended linearly past the
+    smallest and largest, so a puppet value between two real ones isn't encoded as a copy
+    of the lower one, and values far outside the real range are far from every real row
+    instead of piling up on the most extreme one (which made spread-out puppets, such
+    as differentially private ones, look like copies of it)."""
 
     def __init__(self, views: dict):
         self.parts = []
         for name, (kind, v) in views.items():
             if kind == "num":
                 obs = np.sort(v[~np.isnan(v)])
-                self.parts.append((name, kind, obs, bool(np.isnan(v).any())))
+                values, first, counts = np.unique(obs, return_index=True, return_counts=True)
+                ranks = (first + counts / 2) / max(len(obs), 1)  # mid-rank of each distinct value
+                self.parts.append((name, kind, (values, ranks), bool(np.isnan(v).any())))
             else:
                 counts = pd.Series(v, dtype=object).fillna("\0missing").value_counts()
                 self.parts.append((name, kind, list(counts.index[:MAX_LEVELS]), None))
@@ -141,8 +149,20 @@ class Encoder:
         return sum(2 if kind == "num" else len(levels) + 1 for _, kind, levels, _ in self.parts)
 
     def cdf(self, name: str, x: np.ndarray) -> np.ndarray:
-        obs = next(p[2] for p in self.parts if p[0] == name)
-        return np.searchsorted(obs, x, side="right") / max(len(obs), 1)
+        return self._position(next(p[2] for p in self.parts if p[0] == name), x)
+
+    @staticmethod
+    def _position(ref, x: np.ndarray) -> np.ndarray:
+        values, ranks = ref
+        x = np.asarray(x, dtype=float)
+        if len(values) == 0:
+            return np.zeros_like(x)
+        if len(values) == 1:
+            return np.where(x == values[0], 0.5, np.where(x < values[0], -0.5, 1.5))
+        span = values[-1] - values[0]
+        inside = np.interp(x, values, ranks)
+        return np.where(x < values[0], ranks[0] - (values[0] - x) / span,
+                        np.where(x > values[-1], ranks[-1] + (x - values[-1]) / span, inside))
 
     def transform(self, views: dict) -> tuple[np.ndarray, dict[str, slice]]:
         blocks, slices, at = [], {}, 0
@@ -150,7 +170,7 @@ class Encoder:
             v = views[name][1]
             if kind == "num":
                 missing = np.isnan(v)
-                cdf = np.where(missing, 0.0, np.searchsorted(ref, np.nan_to_num(v), side="right") / max(len(ref), 1))
+                cdf = np.where(missing, 0.0, self._position(ref, np.nan_to_num(v)))
                 block = np.column_stack([cdf, missing.astype(float)])
             else:
                 index = {level: i for i, level in enumerate(ref)}
@@ -216,10 +236,13 @@ def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: byt
     out = {"rows_used": int(m), "train_rows": n_p, "holdout_rows": n_h, "splits": len(runs)}
 
     closer = mean("closer")
+    distinct = max(1.0, min(r["n_distinct"] for r in runs))
     out["memorization"] = {
         "closer_to_train_share": closer,
         "per_split": [r["closer"] for r in runs],
-        "status": _excess_status(closer - 0.5, _se([r["closer"] for r in runs], math.sqrt(0.25 / n_p)), 0.05, 0.10),
+        "distinct_puppet_rows": distinct,
+        "status": _excess_status(closer - 0.5, _se([r["closer"] for r in runs], math.sqrt(0.25 / min(n_p, distinct))),
+                                 0.05, 0.10),
     }
     for key, (puppet_key, base_key, warn, crit) in {
         "exact_copies": ("copy_rate", "base_rate", 0.01, 0.05),
@@ -231,10 +254,16 @@ def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: byt
         out[key] = {"puppet_rate": pr, "baseline_rate": br, "status": _excess_status(pr - br, se, warn, crit)}
 
     columns = []
-    for j, first in enumerate(runs[0]["inference"]):
-        s_tr = float(np.mean([r["inference"][j]["success_train"] for r in runs]))
-        s_ho = float(np.mean([r["inference"][j]["success_holdout"] for r in runs]))
-        n_t, n_c = first["targets_train"] * len(runs), first["targets_holdout"] * len(runs)
+    by_column: dict[str, list[dict]] = {}  # splits may compare different columns (see _one_split)
+    for r in runs:
+        for res in r["inference"]:
+            by_column.setdefault(res["column"], []).append(res)
+    for name, results in by_column.items():
+        first = results[0]
+        s_tr = float(np.mean([x["success_train"] for x in results]))
+        s_ho = float(np.mean([x["success_holdout"] for x in results]))
+        n_t = sum(x["targets_train"] for x in results)
+        n_c = sum(x["targets_holdout"] for x in results)
         denom = max(1 - s_ho, 1e-9)
         risk = max(0.0, (s_tr - s_ho) / denom)
         se = math.sqrt(s_tr * (1 - s_tr) / n_t + s_ho * (1 - s_ho) / n_c) / denom
@@ -259,6 +288,17 @@ def _one_split(real, config, secret_key, specs, rng, m) -> dict:
     v_train = _views(train, specs, "real")
     v_hold = _views(hold, specs, "real", reference=train)
     v_pup = _views(puppet, specs, "puppet")
+    # A column with one value in the puppet (all empty, say, under heavy DP noise) says
+    # nothing about any row, but it would still decide which real rows are "nearest":
+    # whichever half holds more rows with that value wins every puppet row, whatever the
+    # puppet saw (measured: a puppet made from the holdout half scored the same). Leave
+    # such columns out of the comparison.
+    flat = {k for k, (kind, v) in v_pup.items() if _constant(kind, v)}
+    if flat:
+        v_train, v_hold, v_pup = ({k: x for k, x in v.items() if k not in flat} for v in (v_train, v_hold, v_pup))
+    if not v_pup:  # nothing varies: the puppet can't be closer to any row
+        return {"n_puppet": len(puppet), "n_holdout": len(hold), "n_distinct": 1.0, "closer": 0.5,
+                "copy_rate": 0.0, "base_rate": 0.0, "unique_rate": 0.0, "unique_base_rate": 0.0, "inference": []}
     # Fit the encoding on train and holdout pooled: an encoding fitted on train
     # alone places train rows more evenly than unseen ones, which makes any
     # smooth puppet look closer to train in high dimensions (measured: 0.73 for
@@ -275,12 +315,31 @@ def _one_split(real, config, secret_key, specs, rng, m) -> dict:
     unique = counts[counts == 1].index.to_numpy()
     return {
         "n_puppet": len(x_pup), "n_holdout": len(x_hold),
+        # Identical puppet rows land on the same side together, so a puppet that is mostly
+        # a few repeated rows (a very noisy DP puppet: empty columns, RARE_CATEGORY) gives
+        # few independent samples: 1 / sum(share^2) of its distinct rows.
+        "n_distinct": _effective_rows(x_pup),
         "closer": float((d_tr < d_ho - TIE).mean() + 0.5 * (np.abs(d_tr - d_ho) <= TIE).mean()),
         "copy_rate": float((d_tr <= TIE).mean()), "base_rate": float((d_hold_train <= TIE).mean()),
         "unique_rate": float(np.isin(_row_hashes(v_pup), unique).mean()),
         "unique_base_rate": float(np.isin(_row_hashes(v_hold), unique).mean()),
         "inference": _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng),
     }
+
+
+def _constant(kind: str, v: np.ndarray) -> bool:
+    if kind == "num":
+        x = np.asarray(v, dtype=float)
+        return bool(np.isnan(x).all() or (not np.isnan(x).any() and np.nanmin(x) == np.nanmax(x)))
+    return pd.Series(v, dtype=object).nunique(dropna=False) <= 1
+
+
+def _effective_rows(x: np.ndarray) -> float:
+    if not len(x):
+        return 0.0
+    _, counts = np.unique(np.round(x, 9), axis=0, return_counts=True)
+    share = counts / counts.sum()
+    return float(1 / (share ** 2).sum())
 
 
 def _inference(enc, slices, v_train, v_hold, v_pup, x_train, x_hold, x_pup, rng) -> list[dict]:
@@ -534,11 +593,17 @@ def build_report(real: pd.DataFrame, puppet: pd.DataFrame, config: PuppetConfig,
                         "detail": f"{mem['closer_to_train_share']:.0%} of puppet rows are closer to the rows "
                                   "they were made from than to unseen rows (50% = no memorization"
                                   + (f"; average of {evaluation['splits']} random splits" if evaluation["splits"] > 1 else "")
-                                  + ")."})
+                                  + ")."
+                                  + (f" Most puppet rows repeat a few patterns (about {mem['distinct_puppet_rows']:.0f} "
+                                     "independent ones), so this measure is rough." if mem.get("distinct_puppet_rows", 1e9) < 30 else "")})
         ex = evaluation["exact_copies"]
-        privacy.append({"name": "Exact copies", "status": ex["status"],
+        common = ex["baseline_rate"] > 0.5  # most rows are shared combinations: a copy is no news
+        privacy.append({"name": "Exact copies", "status": "info" if common and ex["status"] != "good" else ex["status"],
                         "detail": f"{ex['puppet_rate']:.1%} of puppet rows equal a source row; unseen real rows "
-                                  f"equal one {ex['baseline_rate']:.1%} of the time by chance."})
+                                  f"equal one {ex['baseline_rate']:.1%} of the time by chance."
+                                  + (" Most rows here are combinations many rows share, so this can't tell copying "
+                                     "from chance; the check on one-of-a-kind records below is the one that counts."
+                                     if common else "")})
         un = evaluation["unique_copies"]
         privacy.append({"name": "Copies of unique records", "status": un["status"],
                         "detail": f"{un['puppet_rate']:.2%} of puppet rows reproduce a one-of-a-kind source "

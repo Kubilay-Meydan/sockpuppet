@@ -126,3 +126,11 @@ def test_memorization_metric_unbiased_in_high_dimensions(monkeypatch):
     monkeypatch.setattr(report, "make_puppet", lambda *a, **k: Fake())
     ev = report.holdout_evaluation(real, config, KEY, report._comparable_specs(config), np.random.default_rng(0))
     assert 0.35 < ev["memorization"]["closer_to_train_share"] < 0.65
+
+
+def test_a_puppet_of_repeated_rows_is_not_called_memorization():
+    from sockpuppet.report import _effective_rows
+
+    x = np.vstack([np.zeros((900, 3)), np.random.default_rng(0).random((100, 3))])
+    assert 1.2 < _effective_rows(x) < 1.3
+    assert _effective_rows(np.random.default_rng(1).random((500, 3))) > 499
