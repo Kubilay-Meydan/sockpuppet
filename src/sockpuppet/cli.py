@@ -103,7 +103,39 @@ def format_for(path: Path, ds: Dataset, explicit: str | None) -> str:
     return allowed[0]
 
 
+def _dp_settings(args, current: dict | None) -> dict | None:
+    """--epsilon (and --delta, --unit) turn on differential privacy; without --epsilon the
+    config's own setting stays."""
+    if args.epsilon is None:
+        return current
+    out = {**(current or {}), "epsilon": args.epsilon}
+    if args.delta is not None:
+        out["delta"] = args.delta
+    if args.unit:
+        out["unit"] = None if args.unit.lower() == "none" else args.unit
+    return out
+
+
+def _add_dp_arguments(sp) -> None:
+    g = sp.add_argument_group("differential privacy (tables only; Shape or Marginals level)")
+    g.add_argument("--epsilon", type=float, help="privacy budget per person, e.g. 1 (strict) to 10 (loose); "
+                   "turns differential privacy on")
+    g.add_argument("--delta", type=float, help="chance the guarantee fails (default 1e-6)")
+    g.add_argument("--unit", help="column naming the person, e.g. USUBJID: all their rows are protected together "
+                   "(default: detected from names such as USUBJID, subject_id, PATIENT; 'none' for one row per person)")
+
+
+def _print_dp(info: dict) -> None:
+    d = info.get("dp")
+    if d:
+        who = f"each {d['unit_label']}" if d.get("unit_label") else "each row (no person column found; use --unit)"
+        print(f"differential privacy: epsilon={d['epsilon']:g}, delta={d['delta']:g} for {who}"
+              + (f" (shared by {d['tables'] - 1} tables and the ID pool: {d['table_epsilon']:g} here)"
+                 if d["tables"] > 1 else ""))
+
+
 def _apply_overrides(ds: Dataset, config: PuppetConfig, args) -> None:
+    config.dp = _dp_settings(args, config.dp)
     if args.fidelity:
         config.fidelity = args.fidelity
     if args.seed is not None:
@@ -141,6 +173,7 @@ def _cmd_make(args) -> int:
     size = (f"{len(made.puppet)} rows" if ds.kind == "table"
             else f"{made.puppet.shape[0]:,} samples x {made.puppet.shape[1]:,} features")
     print(f"wrote puppet {out} ({size}, {LABELS.get(fmt, fmt)}, fidelity={config.fidelity}, seed={config.seed})")
+    _print_dp(made.info)
     if args.report:
         from .report import render_html, summary_text
 
@@ -161,6 +194,8 @@ def _cmd_bundle(args) -> int:
         if args.fidelity:
             ds.config.fidelity = args.fidelity
         ds.config.seed = args.seed
+        if ds.kind == "table":
+            ds.config.dp = _dp_settings(args, ds.config.dp)
     print(f"{len(datasets)} datasets:")
     for ds in datasets:
         print(f"  {ds.name}: {ds.kind}, {ds.rows:,} x {ds.cols:,}, level {ds.config.fidelity}")
@@ -174,6 +209,10 @@ def _cmd_bundle(args) -> int:
     made = make_bundle(datasets, links, args.groups, key)
     for m in made:
         print(f"  {m.dataset.name}: privacy {m.report['privacy']['label']}")
+        if m.info.get("dp"):
+            d = m.info["dp"]
+            print(f"    differential privacy: epsilon {d['table_epsilon']:g} of {d['epsilon']:g} "
+                  + (f"per {d['unit_label']}" if d.get("unit_label") else "per row (no link to a person column)"))
         for w in m.warnings:
             print(f"    warning: {w}", file=sys.stderr)
     out = Path(args.output or "bundle.puppet.zip")
@@ -230,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--rows", type=int, help="puppet rows (tables) or samples (matrices); default: same as source")
     sp.add_argument("--groups", help="omics: sample-table column to use as sample groups")
     sp.add_argument("--no-report", dest="report", action="store_false", help="skip the privacy and fidelity report")
+    _add_dp_arguments(sp)
     sp.set_defaults(func=_cmd_make)
 
     sp = sub.add_parser("bundle", help="several linked files (e.g. metadata + matrices) -> one zip of puppets")
@@ -238,6 +278,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--groups", help="metadata column whose values become the sample groups of linked matrices")
     sp.add_argument("--fidelity", choices=FIDELITY_LEVELS)
     sp.add_argument("--seed", type=int, default=0)
+    _add_dp_arguments(sp)
     sp.set_defaults(func=_cmd_bundle)
 
     sp = sub.add_parser("ui", help="open the local web interface (127.0.0.1 only)")

@@ -49,6 +49,15 @@ NOT_ID_WORDS = {"acid", "avoid", "covid", "fluid", "hybrid", "humid", "lipid", "
                 "steroid", "thyroid", "opioid", "valid", "void", "amyloid", "myeloid", "lymphoid", "colloid"}
 
 
+PERSON_HINT = re.compile(r"subj|patient|person|particip|donor|individual|member|mrn|client|resident|enrollee|"
+                         r"beneficiar|customer|employee|^(pid|ptid|pt_?id|sid|user_?id)$", re.I)
+
+
+def is_person_name(name: str) -> bool:
+    """A column name that says it identifies people: USUBJID, subject_id, PATIENT, donor..."""
+    return bool(PERSON_HINT.search(str(name)))
+
+
 def has_id_hint(name: str) -> bool:
     """An identifier-like name: a hint word (patient_id, SampleName) or a CDISC/SAS-style
     upper-case name ending in ID (SUBJID, SITEID, USUBJID, STUDYID)."""

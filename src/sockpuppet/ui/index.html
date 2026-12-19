@@ -103,6 +103,11 @@ a.btn { text-decoration: none; display: inline-block; }
 #recpop { position: fixed; z-index: 46; width: min(320px, calc(100vw - 32px)); padding: 10px 12px; background: var(--surface);
   border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 24px rgba(30, 29, 27, .12); font-size: 13px; }
 #recpop b { font-weight: 600; }
+.lvl-track button:disabled { cursor: not-allowed; opacity: .4; }
+#dpbar .lvl-rec { position: static; display: inline-block; width: 15px; height: 15px; padding: 0; border-radius: 50%; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--ink-2); font: 600 10px/13px var(--sans); text-align: center; cursor: help; }
+#dpbar .lvl-rec:hover, #dpbar .lvl-rec[aria-expanded="true"] { border-color: var(--ink); color: var(--ink); }
+#dpbar.on .field:first-child { color: var(--ink); font-weight: 600; }
 #recpop p { margin: 4px 0 0; color: var(--ink-2); line-height: 1.45; }
 .field { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px; }
 .field input, .field select, select.mini, input.mini { border: 1px solid var(--line-2); background: var(--surface);
@@ -400,6 +405,17 @@ table.grid.fixed { table-layout: fixed; }
           <label class="field">Seed <input type="number" id="seed" value="0" style="width:64px"></label>
           <label class="field">Save as <select id="format" class="mini"></select></label>
           <button class="btn" id="generate">Make puppet</button>
+        </div>
+        <div class="bar" id="dpbar">
+          <label class="field"><input type="checkbox" id="dpon"> Differential privacy</label>
+          <button class="lvl-rec" id="dphelp" aria-describedby="recpop" aria-label="What differential privacy does">?</button>
+          <span id="dpctl" class="bar" hidden>
+            <label class="field">Budget ε <select id="dpeps" class="mini">
+              <option value="0.5">0.5 · very strict</option><option value="1">1 · strict</option>
+              <option value="3">3 · balanced</option><option value="10">10 · loose</option></select></label>
+            <label class="field">Person column <select id="dpunit" class="mini"></select></label>
+          </span>
+          <span class="hint" id="dphint"></span>
         </div>
         <div class="bar" id="groupbar" hidden>
           <span class="field">Groups</span>
@@ -938,6 +954,7 @@ function render() {
   } else {
     $("rows").value = S.config.n_rows || "";
   }
+  renderDP();
   setLevel(S.config.fidelity, true);
   renderGroups();
   // Result
@@ -973,12 +990,13 @@ function renderLinks() {
   const box = $("links");
   box.hidden = !isBundle();
   if (!isBundle()) return;
-  const keys = (SESSION.keys || []).map((k) => `<div class="row"><span>🔗</span><span><b>${esc(k.column)}</b> joins
+  const keyName = (k) => [...new Set(Object.values(k.columns || {}))].map(esc).join(" = ");
+  const keys = (SESSION.keys || []).map((k) => `<div class="row"><span>🔗</span><span><b>${keyName(k)}</b>${k.person ? " (people)" : ""} joins
       ${k.tables.length === datasets().length ? `all ${k.tables.length} files` : k.tables.map((i) => `<b>${esc(datasets()[i].name)}</b>`).join(", ")}</span>
       <span class="hint">${k.values.toLocaleString()} IDs · same fake ID in every puppet</span></div>`).join("");
   const skipped = (SESSION.skipped || []).map(([n, why]) => `<div class="row skip"><span>⊘</span><span><b>${esc(n)}</b> left out: ${esc(why)}</span></div>`).join("");
   if (!SESSION.links.length) {
-    box.innerHTML = keys + skipped + (keys ? "" : `<span class="hint">No shared IDs or samples found between these files. To link them, the tables need a common ID column (same name), or one table needs a column with the sample names.</span>`);
+    box.innerHTML = keys + skipped + (keys ? "" : `<span class="hint">No shared IDs or samples found between these files. To link them, the tables need a common ID column (the same name, or the same ID values under another name), or one table needs a column with the sample names.</span>`);
     return;
   }
   const candidates = [...new Set(SESSION.links.flatMap((l) => l.groupCandidates))];
@@ -994,6 +1012,74 @@ function renderLinks() {
     render();
   };
 }
+
+/* ---------------- differential privacy ----------------
+   One setting for the whole set of files: the budget protects each person across all of them. */
+function tableConfigs() { return datasets().filter((d) => d.kind === "table").map((d) => d.config); }
+function defaultUnit() { return S.personColumn || ""; }  // detected by the server: USUBJID, subject_id, PATIENT...
+/* The person column of file d for a column chosen in the current file: the same key under
+   its own name there (patients.Id = encounters.PATIENT), else the same name, else none. */
+function unitFor(d, unit) {
+  if (!unit) return null;
+  const key = (SESSION.keys || []).find((k) => k.columns[S.index] === unit);
+  if (key && key.columns[d.index]) return key.columns[d.index];
+  return d.config.columns.some((c) => c.name === unit) ? unit : null;
+}
+function renderDP() {
+  $("dpbar").hidden = isOmics();
+  if (isOmics()) return;
+  const dp = S.config.dp;
+  $("dpon").checked = !!dp;
+  $("dpbar").classList.toggle("on", !!dp);
+  $("dpctl").hidden = !dp;
+  if (!dp) { $("dphint").textContent = "off: no formal guarantee; the report measures the risk instead"; return; }
+  const eps = String(dp.epsilon);
+  if (![...$("dpeps").options].some((o) => o.value === eps)) $("dpeps").insertAdjacentHTML("beforeend", `<option value="${esc(eps)}">${esc(eps)}</option>`);
+  $("dpeps").value = eps;
+  const unit = dp.unit || "";
+  $("dpunit").innerHTML = `<option value="">none: each row is a person</option>`
+    + S.config.columns.filter((c) => c.action !== "drop").map((c) => `<option value="${esc(c.name)}" ${c.name === unit ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+  $("dphint").textContent = unit
+    ? `each ${unit} protected across all their rows${isBundle() ? " and files" : ""}`
+    : isBundle() && tableConfigs().some((c) => c.dp && c.dp.unit)
+      ? "no person column in this file: its rows are linked to people through another shared ID where possible, else each row is protected"
+      : "each row protected; pick the person column if people have several rows";
+}
+function setDP(dp, say) {
+  for (const d of datasets().filter((x) => x.kind === "table")) {
+    const c = d.config;
+    c.dp = dp ? { ...dp, unit: d === S ? dp.unit : unitFor(d, dp.unit) } : null;
+    if (dp && c.fidelity === "joint") c.fidelity = "marginals";
+  }
+  render();
+  if (say) speak(say);
+}
+$("dpon").onchange = () => {
+  if (!$("dpon").checked) return setDP(null, "Differential privacy off. The report still measures how close the puppet gets to real rows.");
+  const unit = defaultUnit();
+  setDP({ epsilon: 3, unit: unit || null },
+    `Differential privacy on, budget ε = 3${unit ? ` for each ${unit}` : " for each row"}. `
+    + "Every column now comes from noisy counts, labels too rare to be safe are merged, and keep or pseudonymize become synthesize. Joint is off.");
+};
+$("dpeps").onchange = () => {
+  const eps = Number($("dpeps").value);
+  setDP({ ...S.config.dp, epsilon: eps },
+    eps <= 1 ? "Strict budget: more noise, so small groups and rare labels fade out. Good for sharing widely."
+      : eps >= 10 ? "Loose budget: closer to the real columns, weaker guarantee." : "Balanced budget.");
+};
+$("dpunit").onchange = () => {
+  const unit = $("dpunit").value || null;
+  setDP({ ...S.config.dp, unit }, unit ? `Now each ${unit} counts as one person, whatever number of rows they have.` : "Each row now counts as its own person.");
+};
+const DP_HELP = "With differential privacy, the puppet is made only from noisy counts. Adding or removing any one person "
+  + "changes the chance of any puppet by at most a factor e^ε, so it can't reveal whether someone was in the data. "
+  + "Smaller ε is stronger and noisier. Treated as public: row count, number of people, column names, types and formats. "
+  + "Labels held by too few people are merged into RARE_CATEGORY, and real IDs are replaced with fresh ones that still join across files.";
+$("dphelp").addEventListener("mouseenter", () => showPop($("dphelp"), "Differential privacy", DP_HELP));
+$("dphelp").addEventListener("focus", () => showPop($("dphelp"), "Differential privacy", DP_HELP));
+$("dphelp").addEventListener("mouseleave", () => hidePop($("dphelp")));
+$("dphelp").addEventListener("blur", () => hidePop($("dphelp")));
+$("dphelp").addEventListener("click", (e) => { e.stopPropagation(); speak(DP_HELP); });
 
 /* ---------------- fidelity ---------------- */
 const LEVEL_HINTS = {
@@ -1016,8 +1102,15 @@ const LEVEL_SAY_OMICS = {
 };
 function setLevel(level, quiet) {
   if (!S) return;
+  if (level === "joint" && S.config.dp) {
+    if (!quiet) speak("Joint isn't available with differential privacy yet: each column gets its own share of the budget. Staying at Marginals.");
+    level = "marginals";
+  }
   S.config.fidelity = level;
-  for (const b of $("level").querySelectorAll("button[data-l]")) { b.classList.toggle("on", b.dataset.l === level); b.setAttribute("aria-checked", b.dataset.l === level); b.tabIndex = b.dataset.l === level ? 0 : -1; }
+  for (const b of $("level").querySelectorAll("button[data-l]")) {
+    b.classList.toggle("on", b.dataset.l === level); b.setAttribute("aria-checked", b.dataset.l === level); b.tabIndex = b.dataset.l === level ? 0 : -1;
+    b.disabled = b.dataset.l === "joint" && !!S.config.dp;
+  }
   $("level").dataset.on = level;
   markRecommended();
   $("levelhint").textContent = LEVEL_HINTS[isOmics() ? "matrix" : "table"][level];
@@ -1051,17 +1144,19 @@ function markRecommended() {
   stops.forEach((b, i) => { b.classList.toggle("rec", b.dataset.l === rec); if (b.dataset.l === rec) $("levelrec").style.setProperty("--i", i); });
   $("levelrec").title = "";
 }
-function showRecPop() {
-  const pop = $("recpop"), r = $("levelrec").getBoundingClientRect();
-  $("rectitle").textContent = `Recommended for this file: ${LEVEL_NAMES[recommendedLevel()]}`;
-  $("rectext").textContent = recommendWhy();
+function showPop(anchor, title, text) {
+  const pop = $("recpop"), r = anchor.getBoundingClientRect();
+  $("rectitle").textContent = title;
+  $("rectext").textContent = text;
   pop.hidden = false;
   const w = pop.offsetWidth;
   pop.style.left = `${Math.max(16, Math.min(innerWidth - w - 16, r.left + r.width / 2 - w / 2))}px`;
   pop.style.top = `${r.bottom + 8}px`;
-  $("levelrec").setAttribute("aria-expanded", "true");
+  anchor.setAttribute("aria-expanded", "true");
 }
-function hideRecPop() { $("recpop").hidden = true; $("levelrec").setAttribute("aria-expanded", "false"); }
+function hidePop(anchor) { $("recpop").hidden = true; anchor.setAttribute("aria-expanded", "false"); }
+function showRecPop() { showPop($("levelrec"), `Recommended for this file: ${LEVEL_NAMES[recommendedLevel()]}`, recommendWhy()); }
+function hideRecPop() { hidePop($("levelrec")); }
 $("levelrec").addEventListener("mouseenter", showRecPop);
 $("levelrec").addEventListener("mouseleave", hideRecPop);
 $("levelrec").addEventListener("focus", showRecPop);
@@ -1219,6 +1314,7 @@ function howOf(spec) {
   const t = spec.type, a = spec.action;
   const numeric = ["integer", "count", "continuous"].includes(t);
   if (a === "drop") return ["not in the puppet", "Drop: the column won't be in the puppet at all."];
+  if (S && S.config.dp) return howUnderDP(spec);
   if (a === "generalize") return ["real values, coarsened", ACTION_SAY.generalize];
   if (t === "categorical") {
     if (a === "synthesize") return [shape ? "labels kept · drawn evenly" : "labels kept · drawn by frequency",
@@ -1240,6 +1336,19 @@ function howOf(spec) {
   }
   if (a === "keep") return ["real values, shuffled", ACTION_SAY.keep];
   return [a, ACTION_SAY[a] || ""];
+}
+function howUnderDP(spec) {
+  const t = spec.type, unit = S.config.dp.unit;
+  const real = ["keep", "pseudonymize", "generalize"].includes(spec.action)
+    ? ` ${spec.action[0].toUpperCase() + spec.action.slice(1)} would use real values, so it is synthesized instead.` : "";
+  if (spec.name === unit) return ["fresh IDs, joins kept", `The person column: brand-new IDs, one per person, the same in every file so joins still work. No real ID is used.${real}`];
+  if (t === "categorical") return ["common labels · noisy counts",
+    `Differential privacy, for categories: labels are counted with noise, and only labels held by enough people to be safe come out; the rest become RARE_CATEGORY.${real}`];
+  if (t === "id") return ["fresh IDs, common formats", `Differential privacy, for IDs: brand-new IDs in formats many people share.${real}`];
+  if (["integer", "count", "continuous", "date"].includes(t)) return [`new ${t === "date" ? "dates" : "values"} · noisy histogram`,
+    `Differential privacy, for ${t === "date" ? "dates" : "numbers"}: the range and a histogram are found from noisy counts, and new values are drawn from it. A column with too few people to measure is left empty.${real}`];
+  if (t === "text") return ["placeholder words", `Placeholder words, with lengths from a noisy count. None of the real text is used.${real}`];
+  return ["empty", "Nothing to learn here."];
 }
 const selected = new Set();
 function specOf(name) { return S.config.columns.find((c) => c.name === name); }

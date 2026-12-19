@@ -32,8 +32,10 @@ import numpy as np
 
 from .. import __version__, keystore
 from ..config import ACTIONS, ALLOWED_ACTIONS, COLUMN_TYPES, ConfigError, PuppetConfig
-from ..datasets import (Dataset, Made, as_omics, as_table, default_output_name, detect_links, group_candidates, load,
-                        load_many, make, make_bundle, output_formats, save, save_bundle, shared_ids, unreadable_reason)
+from ..datasets import (Dataset, Made, as_omics, as_table, default_output_name, detect_links, group_candidates,
+                        key_columns, load, load_many, make, make_bundle, output_formats, person_key, save, save_bundle,
+                        shared_ids, unreadable_reason)
+from ..dp import detect_unit
 from ..io import UnsupportedData, to_text_frame, write_table
 from ..omics import MODELS, sample_groups
 from ..omics_io import LABELS, OmicsFormatError
@@ -145,10 +147,15 @@ class App:
         links = [{"omics": link["omics"], "table": link["table"], "column": link["column"],
                   "matched": link["matched"], "samples": link["samples"],
                   "groupCandidates": group_candidates(s.datasets, link)} for link in s.links]
-        keys = [{"column": k["column"], "tables": k["tables"], "values": k["values"]} for k in s.keys]
+        keys = [{"column": k["column"], "tables": k["tables"], "values": k["values"], "person": bool(k.get("person")),
+                 "columns": {str(i): c for i, c in key_columns(k).items()}} for k in s.keys]
+        described = [self.describe_dataset(s, i) for i in range(len(s.datasets))]
+        person = person_key(s.keys)
+        if person:  # the person column of each file, as the set sees it
+            for i, c in key_columns(person).items():
+                described[i]["personColumn"] = c
         return {"session": s.id, "mode": "bundle", "name": f"{len(s.datasets)} files",
-                "datasets": [self.describe_dataset(s, i) for i in range(len(s.datasets))], "links": links,
-                "keys": keys, "skipped": [list(x) for x in s.skipped]}
+                "datasets": described, "links": links, "keys": keys, "skipped": [list(x) for x in s.skipped]}
 
     def describe_dataset(self, s: Session, i: int) -> dict:
         ds = s.datasets[i]
@@ -167,7 +174,7 @@ class App:
         if coded:
             notes.append("codes: " + "; ".join(f"{n} uses {', '.join(v)} for missing" for n, v in coded[:4])
                          + ("…" if len(coded) > 4 else ""))
-        return {"shownCols": len(shown), "stats": stats, "notes": notes,
+        return {"shownCols": len(shown), "stats": stats, "notes": notes, "personColumn": detect_unit(df, ds.config),
                 "preview": {"columns": shown, "rows": _cells(df[shown].head(PREVIEW_ROWS))}}
 
     def _describe_omics(self, ds: Dataset) -> dict:

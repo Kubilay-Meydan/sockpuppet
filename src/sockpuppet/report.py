@@ -230,7 +230,11 @@ def holdout_evaluation(real: pd.DataFrame, config: PuppetConfig, secret_key: byt
     m = min(len(real), eval_rows, max(200, EVAL_CELLS // max(width, 1)))
     if m < 20:
         return {"skipped": f"too few rows ({len(real)}) for a holdout test"}
-    runs = [_one_split(real, config, secret_key, specs, rng, m) for _ in range(splits or _splits_for(m))]
+    # Differentially private puppets sit on a few histogram values, so one split swings
+    # widely (0.13 to 0.58 measured on SDTM VS): average at least six, and let their
+    # spread set the error.
+    splits = splits or (max(_splits_for(m), 6) if config.dp else _splits_for(m))
+    runs = [_one_split(real, config, secret_key, specs, rng, m) for _ in range(splits)]
     n_p, n_h = runs[0]["n_puppet"], runs[0]["n_holdout"]
     mean = lambda key: float(np.mean([r[key] for r in runs]))  # noqa: E731
     out = {"rows_used": int(m), "train_rows": n_p, "holdout_rows": n_h, "splits": len(runs)}
@@ -578,6 +582,11 @@ def build_report(real: pd.DataFrame, puppet: pd.DataFrame, config: PuppetConfig,
         from .omics_report import build_matrix_report
 
         return build_matrix_report(apply_missing_codes(real, config), puppet, config, secret_key)
+    if config.dp:  # judge the columns as they were made: under DP nothing is kept or pseudonymized
+        from .dp import prepare, resolve
+
+        config = resolve(config, real)
+        config = replace(config, columns=prepare(config, []))
     rng = np.random.default_rng([config.seed, 7])
     real = apply_missing_codes(real, config)
     puppet = apply_missing_codes(puppet, config, puppet=True)
@@ -616,6 +625,18 @@ def build_report(real: pd.DataFrame, puppet: pd.DataFrame, config: PuppetConfig,
                                       f"“{worst['column']}”: knowing someone's other columns, the puppet "
                                       "improves a guess of this one by that much over population patterns."})
     privacy += checks
+    if config.dp:
+        from .dp import settings as dp_settings
+
+        s = dp_settings(config)
+        unit = s["unit_label"] or s["unit"]
+        who = f"person (each value of {unit}, all their rows together)" if unit else "row"
+        privacy.insert(0, {"name": "Differential privacy", "status": "good",
+                           "detail": f"ε = {s['epsilon']:g}, δ = {s['delta']:g} per {who}: adding or removing one "
+                                     "changes the chance of any puppet by at most a factor e^ε (plus δ). Row count, "
+                                     "number of people, column names, types and formats are treated as public."
+                                     + (" Above ε = 5 that bound is loose in practice; the measured checks below "
+                                        "show how close the puppet gets." if s["epsilon"] > 5 else "")})
     copies = puppet_copies(real, puppet, specs)
     fid = fidelity(real, puppet, specs, config, rng)
     worst = max((c["status"] for c in privacy), key=STATUS_ORDER.get, default="good")

@@ -80,6 +80,21 @@ def test_upload_generate_download(server, patients):
     assert status == 200 and b"Puppet report" in report
 
 
+def test_generate_with_differential_privacy(server, patients):
+    app, port = server
+    status, data, _ = request(port, "POST", "/api/upload?name=p.csv", patients.to_csv(index=False).encode(),
+                              {"X-SP-Token": app.token})
+    info = json.loads(data)
+    assert info["config"]["dp"] is None
+    config = {**info["config"], "dp": {"epsilon": 3, "unit": "patient_id"}}
+    status, result = post_json(port, app, "/api/generate", {"session": info["session"], "config": config, "format": "csv"})
+    assert status == 200, result
+    assert result["privacy"]["checks"][0]["name"] == "Differential privacy"
+    config = {**config, "fidelity": "joint"}
+    status, result = post_json(port, app, "/api/generate", {"session": info["session"], "config": config, "format": "csv"})
+    assert status == 400 and "Joint" in result["error"]
+
+
 def test_bad_config_is_a_400(server, patients):
     app, port = server
     status, data, _ = request(port, "POST", "/api/upload?name=p.csv", patients.to_csv(index=False).encode(),

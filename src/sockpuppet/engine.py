@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import zlib
 from dataclasses import dataclass, field
 
@@ -118,8 +119,14 @@ def pseudonymize(s: pd.Series, secret_key: bytes, namespace: str = "") -> pd.Ser
 
 
 def _synthesize(df: pd.DataFrame, specs: list[ColumnSpec], config: PuppetConfig, n: int,
-                warnings: list[str], info: dict) -> dict[str, pd.Series]:
-    models = build_models(df, specs, config.rare_category_threshold, config.seed, warnings, BLOCK_CELLS)
+                warnings: list[str], info: dict, dp_pool=None, dp_tables: int = 1, secret_key: bytes = b"",
+                dp_person=None) -> dict[str, pd.Series]:
+    if config.dp:
+        from .dp import build_dp_models
+
+        models = build_dp_models(df, specs, config, warnings, info, dp_pool, dp_tables, secret_key, dp_person)
+    else:
+        models = build_models(df, specs, config.rare_category_threshold, config.seed, warnings, BLOCK_CELLS)
     rngs = [column_rng(config.seed, m.columns[0]) for m in models]
     raw: dict[int, np.ndarray] = {}
 
@@ -197,7 +204,11 @@ def apply_missing_codes(df: pd.DataFrame, config: PuppetConfig, puppet: bool = F
     return df
 
 
-def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> PuppetResult:
+def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes, dp_pool=None,
+                dp_tables: int = 1, dp_person=None) -> PuppetResult:
+    """`dp_pool`, `dp_tables`, `dp_person`: under differential privacy, the fresh subject IDs
+    shared by a set of tables, how many tables share the budget, and who each row belongs
+    to when the table has no person column of its own (see dp.py)."""
     config.validate(df.columns)
     df = apply_missing_codes(df, config)
     if config.matrix and config.matrix.get("engine") == "omics":
@@ -207,6 +218,11 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
     n = config.n_rows or len(df)
     warnings: list[str] = []
     info: dict = {"rows": n, "fidelity": config.fidelity}
+    if config.dp:  # real values (keep, pseudonymize, generalize) aren't allowed: synthesized instead
+        from .dp import prepare, resolve
+
+        config = resolve(config, df)
+        config = dataclasses.replace(config, columns=prepare(config, warnings))
     synth_specs = [s for s in config.columns if s.action == "synthesize"]
     numeric = sum(s.type in ("continuous", "integer", "count") for s in synth_specs)
     if numeric > len(df) and len(df) < 1000:
@@ -215,7 +231,7 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
             "per-column distributions remember individual rows, and the holdout test usually shows "
             "membership leakage. Check the report; the omics engine is meant to fix this."
         )
-    synthesized = _synthesize(df, synth_specs, config, n, warnings, info)
+    synthesized = _synthesize(df, synth_specs, config, n, warnings, info, dp_pool, dp_tables, secret_key, dp_person)
 
     columns: dict[str, pd.Series] = {}
     output_specs: dict[str, ColumnSpec] = {}
@@ -226,6 +242,9 @@ def make_puppet(df: pd.DataFrame, config: PuppetConfig, secret_key: bytes) -> Pu
         s = df[spec.name]
         if spec.action == "synthesize":
             columns[spec.output_name] = synthesized.pop(spec.name)
+            if spec.name in info.get("dp_params", {}):  # e.g. the noisy mix of ISO date precisions
+                spec = ColumnSpec(spec.name, spec.type, spec.action, spec.rename_to,
+                                  {**spec.params, **info["dp_params"][spec.name]})
             output_specs[spec.output_name] = spec
             if spec.output_name != spec.name:
                 mapping["columns"][spec.output_name] = spec.name

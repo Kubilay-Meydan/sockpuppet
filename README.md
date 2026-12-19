@@ -123,6 +123,67 @@ with missing values gets its own indicator dimension. Past 500 columns the
 correlation becomes a low-rank factor model (rank `copula_rank`, at most one
 factor per 10 fitting rows).
 
+## Differential privacy
+
+For tables, an optional formal guarantee: every column is learned only from
+noisy, person-weighted counts, so adding or removing any one person changes
+the probability of any puppet by at most a factor e^ε (plus δ).
+
+```sh
+sockpuppet make DM.csv --epsilon 3                # person column found: USUBJID
+sockpuppet bundle patients.csv encounters.csv claims.csv --epsilon 3
+```
+
+In the UI: tick **Differential privacy** under the fidelity slider, pick a
+budget and the person column. In a config: `"dp": {"epsilon": 3, "unit":
+"USUBJID", "delta": 1e-6, "max_rows_per_unit": 100}`.
+
+- **Person, not row.** With a unit column, each person's rows (at most
+  `max_rows_per_unit`, picked at random) weigh 1/their number, so one person
+  adds at most 1 to any count whatever number of rows they have. Without one,
+  each row is a person.
+- **Finding the person.** Left out (or `"auto"`), the unit is the ID column
+  whose name says it identifies people (USUBJID, subject_id, PATIENT, donor,
+  participant, MRN...); `--unit none` (`"unit": null`) means one row per person.
+  In a set of tables, IDs are linked by value as well as by name, so
+  `patients.Id`, `encounters.PATIENT` and `claims.PATIENTID` are one person key.
+  A table without it but with another key (labs with only `hadm_id`) gets each
+  row's person through a table that has both, and shares the person's budget.
+  Small codes (1-20) and row counters don't count as links. Tables with no link
+  to people (code lists, trial design) are protected per row.
+- **Secret noise.** The noise comes from the seed and the local secret key:
+  the same seed and key reproduce a puppet, but without the key nobody can
+  recompute the noise and subtract it.
+- **Accounting.** zCDP with Gaussian noise; ε is split evenly over columns.
+  In a bundle, the budget is split over the tables that hold the unit column
+  plus one share for the fresh IDs, so ε holds for a person across all files.
+  Tables without the unit column (trial design, code lists) get the full budget
+  per row. The report's first check states the guarantee; `info.dp` has the
+  details.
+- **What changes.** Numbers and dates: a noisy power-of-two search for the
+  range, then a noisy histogram (`params.dp_bounds: [lo, hi]` skips the
+  search). Categories: only labels whose noisy count clears a threshold that a
+  single person can't reach are released; the rest are merged into
+  `RARE_CATEGORY`. List public labels in `params.dp_labels` to skip that.
+  IDs: fresh IDs in common formats; the unit column gets one pool of fresh IDs
+  shared by every table, so joins hold. `keep`, `pseudonymize` and
+  `generalize` use real values and become `synthesize`, with a warning.
+- **Treated as public:** row count, number of people, column names, types and
+  formats, missing-value codes. Column names that look like IDs (P001, P002...)
+  get a warning: rename them, or turn the table so they become rows.
+- **Not supported:** `joint` level and omics matrices.
+- **The report under DP.** Its checks measure the puppet as made with the
+  table's whole ε (a conservative stand-in in a set of files). A very noisy
+  puppet is mostly a few repeated rows; the memorization test then has few
+  independent samples, which the report says and accounts for.
+- **Cost.** The noise is per person, so small data pays most. On the
+  heart-failure test set (299 rows, 13 columns), the distance of numeric
+  columns from the real ones is about 4× larger than without DP at ε = 3 and
+  17× at ε = 1. Columns with too few people to measure are left empty, and
+  rare labels disappear (SDTM `SITEID` at ε = 3). Use ε ≥ 3 for data of a few
+  hundred people, give public bounds and labels where you know them, and drop
+  columns you don't need: every column shares the same budget.
+
 ## Config
 
 `init` writes a JSON file with one entry per column:
@@ -142,9 +203,11 @@ factor per 10 fitting rows).
 - Global: `fidelity`, `seed`, `n_rows`, `rare_category_threshold` (levels with
   fewer rows are merged into `RARE_CATEGORY`, default 3), `shuffle_real_columns`,
   `fit_rows` (rows sampled to fit the copula, default 100,000), `copula_rank`,
-  `matrix` (omics engine settings, see below; null for ordinary tables).
+  `matrix` (omics engine settings, see below; null for ordinary tables), `dp`
+  (differential privacy, see above; null when off).
 - Per-column `params`: `decimals`, `date_format`, `missing_values`,
-  `rare_threshold`, `bounds_quantiles`, `n_bins`, `granularity`, `namespace`.
+  `rare_threshold`, `bounds_quantiles`, `n_bins`, `granularity`, `namespace`,
+  `dp_bounds`, `dp_labels`.
 
 ## Missing-value codes
 
@@ -276,6 +339,8 @@ Never share these with the puppet.
 ## Privacy caveats
 
 - Pseudonymization alone is not anonymization.
+- Without differential privacy, the guarantee is empirical: the report
+  measures how close the puppet gets to real rows, it doesn't bound it.
 - **Few samples, many features.** Any gene-specific statistic from a handful
   of samples identifies them. The omics engine defaults to `shape` under 100
   samples; above that, check the report's memorization before using

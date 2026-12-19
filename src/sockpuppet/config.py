@@ -78,6 +78,9 @@ class PuppetConfig:
     copula_rank: int = 50
     # Omics matrices (see omics.py): None for ordinary tables.
     matrix: dict | None = None
+    # Differential privacy (see dp.py), e.g. {"epsilon": 1.0, "delta": 1e-6, "unit": "USUBJID",
+    # "max_rows_per_unit": 100}; None for none.
+    dp: dict | None = None
     version: int = 1
 
     def column(self, name: str) -> ColumnSpec:
@@ -91,6 +94,10 @@ class PuppetConfig:
             raise ConfigError(f"fidelity must be one of {FIDELITY_LEVELS}, got {self.fidelity!r}")
         if self.n_rows is not None and self.n_rows < 1:
             raise ConfigError("n_rows must be positive")
+        if self.dp:
+            from .dp import validate as validate_dp
+
+            validate_dp(self, data_columns)
         seen_out = set()
         for spec in self.columns:
             if spec.type not in COLUMN_TYPES:

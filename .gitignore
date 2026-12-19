@@ -24,3 +24,4 @@ betatest/.home/
 !tests/fixtures/*.xpt
 betatest/sdtm_pilot/data/
 betatest/sdtm_pilot/out/
+betatest/dp_realworld/data/

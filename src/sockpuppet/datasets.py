@@ -11,18 +11,20 @@ into one matrix.
 
 from __future__ import annotations
 
-import tempfile
 import dataclasses
+import re
 import shutil
+import tempfile
 import zipfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from .config import PuppetConfig
+from .config import ConfigError, PuppetConfig
 from .engine import default_config, make_puppet
-from .infer import STRING, has_id_hint
+from .infer import NOT_ID_WORDS, STRING, has_id_hint, is_person_name
 from .io import FORMATS as TABLE_FORMATS
 from .io import UnsupportedData, read_table, write_table
 from .omics import SHAPE_BELOW, default_omics_config, extract, make_omics_puppet, plan_matrix
@@ -242,9 +244,11 @@ def as_omics(ds: Dataset, features_axis: str = "rows") -> Dataset:
 
 # --- making and saving ----------------------------------------------------------------
 
-def make(ds: Dataset, config: PuppetConfig, secret_key: bytes) -> Made:
+def make(ds: Dataset, config: PuppetConfig, secret_key: bytes, **dp) -> Made:
+    """`dp`: dp_pool, dp_tables and dp_person for a table in a differentially private set
+    (see make_bundle)."""
     if ds.kind == "table":
-        result = make_puppet(ds.df, config, secret_key)
+        result = make_puppet(ds.df, config, secret_key, **dp)
         report = build_report(ds.df, result.puppet, config, secret_key)
         return Made(ds, result.puppet, result.output_specs, report, result.mapping, result.warnings, result.info)
     result = make_omics_puppet(ds.data, config, secret_key)
@@ -358,29 +362,116 @@ def _key_text(s: pd.Series) -> pd.Series:
     return text.str.replace(r"^(-?\d+)\.0+$", r"\1", regex=True).astype(object).where(text.notna(), None)
 
 
+SMALL_NUMBER = re.compile(r"-?\d{1,4}")
+
+
 def shared_ids(datasets: list[Dataset], min_overlap: float = 0.5) -> list[dict]:
-    """ID columns that join tables: the same column name in two or more tables, typed `id`
-    in at least half of them, with overlapping values (SDTM's USUBJID across DM, AE, LB, ...).
-    Pseudonyms come from one key for every file, so a real ID gets the same fake ID in
-    each puppet as long as every table pseudonymizes that column; make_bundle makes sure."""
+    """ID columns that join tables (SDTM's USUBJID across DM, AE, LB, ...). Two kinds of
+    evidence: the same column name in two or more tables, typed `id` in at least half of
+    them, with overlapping values; or ID columns with different names whose values overlap
+    (patients.Id = encounters.PATIENT = claims.PATIENTID). Each key lists the column it has
+    in every table (`columns`) and whether it names people (`person`). Pseudonyms come
+    from one key for every file, so a real ID gets the same fake ID in each puppet as long
+    as every table pseudonymizes that column; make_bundle makes sure."""
+    tables = [i for i, ds in enumerate(datasets) if ds.kind == "table"]
+    cache: dict[tuple[int, str], set] = {}
+
+    def values(i: int, name: str) -> set:
+        if (i, name) not in cache:
+            cache[(i, name)] = set(_key_text(datasets[i].df[name]).dropna().unique())
+        return cache[(i, name)]
+
+    def overlaps(a: set, b: set, at_least: int = 1) -> bool:
+        common = len(a & b) if a and b else 0
+        return common >= at_least and common >= min_overlap * min(len(a), len(b))
+
+    def distinctive(a: set, b: set) -> bool:
+        """Shared values that are more than small numbers: codes 1-20 turn up in any counter."""
+        return sum(not SMALL_NUMBER.fullmatch(v) for v in a & b) >= 3
+
+    def by_chance(a: set, b: set) -> bool:
+        """Numbers that overlap only because one column fills the other's range: a row
+        counter (labevent_id) holds most numbers from 50800 to 53000, so it contains item
+        codes (itemid) without being the same key."""
+        small, large = sorted((a, b), key=len)
+        if not small or not all(x.isdigit() for x in small) or not all(x.isdigit() for x in large):
+            return False
+        nums = [int(x) for x in small]
+        lo, hi = min(nums), max(nums)
+        inside = sum(lo <= int(x) <= hi for x in large)
+        return inside >= 0.5 * (hi - lo + 1)
+
+    parent: dict[tuple[int, str], tuple[int, str]] = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        parent[find(a)] = find(b)
+
+    # 1. the same name in several tables
     by_name: dict[str, list[int]] = {}
-    for i, ds in enumerate(datasets):
-        if ds.kind == "table":
-            for spec in ds.config.columns:
-                by_name.setdefault(spec.name, []).append(i)
-    keys = []
-    for name, tables in by_name.items():
-        if len(tables) < 2 or not any(datasets[i].config.column(name).type == "id" for i in tables):
+    for i in tables:
+        for spec in datasets[i].config.columns:
+            by_name.setdefault(spec.name, []).append(i)
+    for name, where in by_name.items():
+        if len(where) < 2 or not any(datasets[i].config.column(name).type == "id" for i in where):
             continue
-        values = {i: set(_key_text(datasets[i].df[name]).dropna().unique()) for i in tables}
-        joined = sorted({i for a in tables for b in tables if a < b and values[a] and values[b] and
-                         len(values[a] & values[b]) >= min_overlap * min(len(values[a]), len(values[b])) for i in (a, b)})
+        joined = sorted({i for a in where for b in where if a < b and overlaps(values(a, name), values(b, name))
+                         for i in (a, b)})
         ids = sum(datasets[i].config.column(name).type == "id" for i in joined)
         # Mostly IDs (half will do for an ID-like name such as USUBJID or customer_id): VISIT,
         # unique only in the visit list, is not a key.
-        if len(joined) >= 2 and (ids * 2 > len(joined) or (ids * 2 == len(joined) and has_id_hint(name))):
-            keys.append({"column": name, "tables": joined, "values": len(set.union(*(values[i] for i in joined)))})
+        id_name = has_id_hint(name) or (str(name).lower().endswith("id") and len(str(name)) > 3
+                                        and str(name).lower() not in NOT_ID_WORDS)
+        if len(joined) >= 2 and (ids * 2 > len(joined) or (ids * 2 == len(joined) and id_name)):
+            for i in joined:
+                union((i, name), (joined[0], name))
+    # 2. different names, same values: only ID columns, and at least 3 shared values, so
+    # small codes (1, 2, 3) or one study name don't link unrelated tables
+    cand = [(i, spec.name) for i in tables for spec in datasets[i].config.columns
+            if spec.type == "id" or (has_id_hint(spec.name) and spec.type != "empty")]
+    for x in range(len(cand)):
+        for y in range(x + 1, len(cand)):
+            (i, a), (j, b) = cand[x], cand[y]
+            if i == j or a == b:
+                continue
+            typed = [datasets[i].config.column(a).type, datasets[j].config.column(b).type]
+            if ("id" in typed and overlaps(values(i, a), values(j, b), at_least=3)
+                    and distinctive(values(i, a), values(j, b)) and not by_chance(values(i, a), values(j, b))):
+                union((i, a), (j, b))
+    groups: dict = {}
+    for node in list(parent):
+        groups.setdefault(find(node), []).append(node)
+    keys = []
+    for nodes in groups.values():
+        columns: dict[int, str] = {}
+        seen = pd.Series([name for _, name in nodes]).value_counts()
+        # one column per table: the name the tables share, then a person-like ID, then an ID
+        for i, name in sorted(nodes, key=lambda n: (n[0], -seen[n[1]], not is_person_name(n[1]),
+                                                    datasets[n[0]].config.column(n[1]).type != "id")):
+            columns.setdefault(i, name)
+        if len(columns) < 2:
+            continue
+        names = list(columns.values())
+        column = max(dict.fromkeys(names), key=names.count)
+        keys.append({"column": column, "tables": sorted(columns), "columns": columns,
+                     "values": len(set.union(*(values(i, c) for i, c in columns.items()))),
+                     "person": sum(is_person_name(c) for c in names)})
+    first_seen = {name: k for k, name in enumerate(by_name)}
+    keys.sort(key=lambda k: (-k["person"], first_seen.get(k["column"], 0)))
+    for k in keys:
+        k["person"] = k["person"] > 0
     return keys
+
+
+def person_key(keys: list[dict]) -> dict | None:
+    """The key that identifies people, if the names say so (USUBJID, subject_id, PATIENT)."""
+    return next((k for k in keys if k.get("person")), None)
 
 
 def detect_links(datasets: list[Dataset]) -> list[dict]:
@@ -483,16 +574,19 @@ def make_bundle(datasets: list[Dataset], links: list[dict], group_column: str | 
                 keys: list[dict] | None = None) -> list[Made]:
     """Puppets for every dataset, with linked samples consistent across files."""
     datasets = list(datasets)
-    for key in shared_ids(datasets) if keys is None else keys:
-        for i in key["tables"]:  # the same column pseudonymized the same way everywhere, so joins hold
-            spec = datasets[i].config.column(key["column"])
+    keys = shared_ids(datasets) if keys is None else keys
+    if any(ds.kind == "table" and ds.config.dp for ds in datasets):
+        return _make_dp_bundle(datasets, keys, secret_key)
+    for key in keys:
+        for i, name in key_columns(key).items():  # the same IDs pseudonymized the same way everywhere, so joins hold
+            spec = datasets[i].config.column(name)
             if spec.action != "drop":
                 spec.type, spec.action = "id", "pseudonymize"
                 spec.params.pop("namespace", None)
-                col = datasets[i].df[key["column"]]
+                col = datasets[i].df[name]
                 same = _key_text(col)
                 if not same.equals(col.astype(object).where(col.notna(), None)):  # "1001.0" -> "1001" before pseudonyms
-                    datasets[i] = dataclasses.replace(datasets[i], df=datasets[i].df.assign(**{key["column"]: same.astype(STRING)}))
+                    datasets[i] = dataclasses.replace(datasets[i], df=datasets[i].df.assign(**{name: same.astype(STRING)}))
     overrides: dict[int, list] = {}
     for link in links:
         group = group_column if group_column in datasets[link["table"]].df.columns else None
@@ -516,6 +610,100 @@ def make_bundle(datasets: list[Dataset], links: list[dict], group_column: str | 
     return made
 
 
+def key_columns(key: dict) -> dict[int, str]:
+    """{table: its column} for a shared key (the same name everywhere in older keys)."""
+    cols = key.get("columns") or {i: key["column"] for i in key["tables"]}
+    return {int(i): c for i, c in cols.items()}
+
+
+def _bridge(datasets: list[Dataset], keys: list[dict], person: dict[int, str], i: int):
+    """Who each row of table `i` belongs to, through another key: table i has an admission
+    ID, a table that has both the admission ID and the person column maps one to the
+    other. Returns (person per row, label, share of rows linked), or None."""
+    best = None
+    for key in keys:
+        cols = key_columns(key)
+        if i not in cols:
+            continue
+        for h in cols:
+            if h == i or h not in person:
+                continue
+            pair = pd.DataFrame({"k": _key_text(datasets[h].df[cols[h]]), "p": _key_text(datasets[h].df[person[h]])}).dropna()
+            if pair.empty or (pair.groupby("k")["p"].nunique() > 1).any():
+                continue  # not one person per value: no bridge
+            mapping = pair.drop_duplicates("k").set_index("k")["p"]
+            who = _key_text(datasets[i].df[cols[i]]).map(mapping)
+            share = float(who.notna().mean()) if len(who) else 0.0
+            if share > 0 and (best is None or share > best[2]):
+                best = (who, f"{person[h]} (through {cols[i]})", share)
+    return best
+
+
+def _make_dp_bundle(datasets: list[Dataset], keys: list[dict], secret_key: bytes) -> list[Made]:
+    """A differentially private set of tables. Each person is protected across the whole
+    set: the budget is split over the tables that hold the person key, plus one share for a
+    pool of fresh person IDs that every table draws from, so the puppets still join on it.
+
+    The person key is found automatically: the shared key whose names say it identifies
+    people (USUBJID; patients.Id = encounters.PATIENT = claims.PATIENTID, linked by value).
+    A table without it but with another key (an admission ID) is linked to people through a
+    table that has both, and shares the budget too. Only tables with no link to people
+    (trial design, code lists) are protected row by row, with the full budget."""
+    from .dp import noise_rng, split, unit_pool
+
+    first = next(ds for ds in datasets if ds.kind == "table" and ds.config.dp)
+    if any(ds.kind != "table" for ds in datasets):
+        raise ConfigError("differential privacy is for tables; this set has omics matrices")
+    # The person column chosen in any table (the UI sets it per file); else "auto" if any
+    # table asks for that; else none.
+    units = [ds.config.dp.get("unit", "auto") if ds.config.dp else "auto" for ds in datasets]
+    chosen = next((u for u in units if u and u != "auto"), "auto" if "auto" in units else None)
+    if chosen and chosen != "auto":  # a column name: its key across tables, or that name wherever it is
+        key = next((k for k in keys if chosen in key_columns(k).values()), None)
+        person = key_columns(key) if key else {i: chosen for i, ds in enumerate(datasets) if chosen in ds.df.columns}
+        if not person:
+            raise ConfigError(f"differential privacy: no table has the unit column {chosen!r}")
+    elif chosen == "auto":
+        key = person_key(keys)
+        person = key_columns(key) if key else {}
+        if not person:  # one table naming people, the rest unlinked
+            from .dp import detect_unit
+
+            person = {i: u for i, ds in enumerate(datasets) if (u := detect_unit(ds.df, ds.config))}
+    else:
+        person = {}
+    bridged = {i: b for i in range(len(datasets)) if i not in person and (b := _bridge(datasets, keys, person, i))}
+    holders = sorted(set(person) | set(bridged))
+    pool = None
+    if person:
+        rho, delta = split(first.config, len(holders) + 1)
+        pool = unit_pool([datasets[i].df[c] for i, c in person.items()], rho, delta,
+                         noise_rng(secret_key, first.config.seed, "pool"))
+    made = []
+    for i, ds in enumerate(datasets):
+        dp = {k: v for k, v in first.config.dp.items() if k not in ("unit", "unit_label")}
+        extra: dict = {"dp_tables": len(holders) + 1 if i in holders else 1}
+        if i in person:
+            dp["unit"] = person[i]
+            extra["dp_pool"] = pool
+        elif i in bridged:
+            who, label, share = bridged[i]
+            dp.update(unit=None, unit_label=label)
+            extra["dp_person"] = who
+        else:
+            dp["unit"] = None
+        ds.config.dp = dp
+        m = make(ds, ds.config, secret_key, **extra)
+        if i in bridged and bridged[i][2] < 1:
+            m.warnings.append(f"{1 - bridged[i][2]:.0%} of rows couldn't be linked to a person through "
+                              f"{bridged[i][1].split('(through ')[1][:-1]}; each of those rows counts as its own person")
+        if not holders and i == 0:
+            m.warnings.append("no column naming people was found, so each row is protected on its own; if people "
+                              "have several rows, choose the person column")
+        made.append(m)
+    return made
+
+
 def save_bundle(made: list[Made], path: str | Path, formats: dict[int, str] | None = None) -> Path:
     """All puppets in one zip, with a short README; reports stay local."""
     path = Path(path)
@@ -528,5 +716,10 @@ def save_bundle(made: list[Made], path: str | Path, formats: dict[int, str] | No
             out = save(m, Path(tmp) / name, fmt)
             z.write(out, name)
             lines.append(f"- {name}  (from {m.dataset.name}; privacy: {m.report['privacy']['label']})")
+            d = m.info.get("dp")
+            if d:
+                who = f"each person ({d['unit_label']})" if d.get("unit_label") else "each row"
+                lines.append(f"  Differential privacy: epsilon = {d['epsilon']:g}, delta = {d['delta']:g} for {who}"
+                             + (", shared across the files that hold that person" if d["tables"] > 1 else "") + ".")
         z.writestr("README.txt", "\n".join(lines) + "\n")
     return path
